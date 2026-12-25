@@ -33,23 +33,36 @@ def _check(out: pd.DataFrame, metrics: list[str], body_part: str, name: str, cha
     assert values.iloc[-3:].isna().all()
 
 
-@pytest.mark.parametrize("parts", [["a"], ["a", "b"]])
-def test_static_periods_nothing_static(parts):
-    out = static_periods(
-        make_data(dict.fromkeys(parts, [])), parts, SAMPLING_RATE, data_format="calc", channel="vel", **KWARGS
-    )
+STATIC_CASES = {
+    "single": {"a": []},
+    "multi_all_empty": {"a": [], "b": []},
+    "multi_one_empty": {"a": [], "b": [3, 4, 5]},
+}
+BELOW_CASES = {
+    "single": {"a": []},
+    "multi_all_empty": {"a": [], "b": []},
+    "multi_one_empty": {"a": [], "b": [(10, 50)]},
+}
+
+
+@pytest.mark.parametrize("windows", STATIC_CASES.values(), ids=list(STATIC_CASES))
+def test_static_periods_nothing_static(windows):
+    """No (common) static period: explicit 0 / 0 / NaN values in the usual output form."""
+    parts = list(windows)
+    out = static_periods(make_data(windows), parts, SAMPLING_RATE, data_format="calc", channel="vel", **KWARGS)
     _check(out, PERIOD_METRICS, "_".join(parts), "static_periods", "vel")
 
 
-@pytest.mark.parametrize("parts", [["a"], ["a", "b"]])
-def test_below_threshold_nothing_below(parts):
-    # constant signal: nothing is below 10 % of the maximum
-    data = make_below_data(dict.fromkeys(parts, []))
-    out = below_threshold(data, parts, threshold=BELOW_THRESHOLD)
+@pytest.mark.parametrize("low_ranges", BELOW_CASES.values(), ids=list(BELOW_CASES))
+def test_below_threshold_nothing_below(low_ranges):
+    """Never (jointly) below the threshold: explicit 0 / 0 / NaN values in the usual output form."""
+    parts = list(low_ranges)
+    out = below_threshold(make_below_data(low_ranges), parts, threshold=BELOW_THRESHOLD)
     _check(out, PERIOD_METRICS, "_".join(parts), "below_threshold", "vel")
 
 
 def test_euclidean_distance_nothing_below():
+    """Distance never below the threshold: the five period rows are present with 0 / 0 / NaN."""
     data = make_euclid_data([])
     out = euclidean_distance(data, ["a", "b"], distance_thres=EUCLID_THRESHOLD)
     _check(out, ["mean", "std", *PERIOD_METRICS], "a_b", "euclidean_distance", "pos_global")

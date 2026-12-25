@@ -3,6 +3,9 @@
 import numpy as np
 import pandas as pd
 
+# NOTE: ``compute_params_from_start_end_time_array`` always assumes 60 Hz because ``sampling_rate`` is not passed through
+# by the feature functions. The pinned ratios above 100 % in the regression tests result from these 10 Hz test data.
+# Fixing this would change results and is not part of this PR.
 N_SAMPLES = 100
 SAMPLING_RATE = 10.0
 
