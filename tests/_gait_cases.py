@@ -1,0 +1,64 @@
+"""Deterministic synthetic Xsens-like motion for the gait/TUG tests and the main reference generator."""
+
+import numpy as np
+import pandas as pd
+from scipy.spatial.transform import Rotation
+
+LEGACY_QUAT = ("q0", "q1", "q2", "q3")  # column names of the MVNX reader (xyzw order)
+PARTS = ("LeftFoot", "RightFoot", "Pelvis", "T8", "Head", "LeftUpperLeg", "RightUpperLeg")
+JOINTS = ("jLeftKnee", "jRightKnee", "jLeftElbow", "jRightElbow")
+
+
+def synthetic_motion(
+    walking: bool = True,
+    count: int = 600,
+    fs: float = 60,
+    pause: tuple[float, float] | None = None,
+    quat_axes: tuple[str, str, str, str] = LEGACY_QUAT,
+    vertical_velocity: float = 0.0,
+) -> pd.DataFrame:
+    """Walk along x with alternating feet (1 s stride period); the feet stand still during ``pause`` (seconds)."""
+    t = np.arange(count) / fs
+    envelope = np.ones(count)
+    if pause is not None:
+        envelope[(t >= pause[0]) & (t < pause[1])] = 0.0
+    phase = np.sin(2 * np.pi * t) * envelope
+    data = {}
+    for part in PARTS:
+        direction = -1 if part == "RightFoot" else 1
+        moving_foot = part in ("LeftFoot", "RightFoot") and walking
+        position = np.c_[0.3 * t + (direction * 0.5 * phase if moving_foot else t * 0), t * 0, t * 0]
+        velocity = np.c_[np.full(count, 0.3 if walking else 0.0) * envelope, t * 0, t * 0 + vertical_velocity]
+        pitch = (
+            direction * 30 * phase if moving_foot else (np.linspace(-30, 30, count) if "UpperLeg" in part else t * 0)
+        )
+        orientation = Rotation.from_euler("y", pitch[:, None], degrees=True).as_quat()
+        for channel, values, axes in (
+            ("pos", position, "xyz"),
+            ("vel", velocity, "xyz"),
+            ("ori", orientation, quat_axes),
+        ):
+            for index, axis in enumerate(axes):
+                data[("mvnx_segment", part, channel, axis)] = values[:, index]
+    for part in JOINTS:
+        for axis in "xyz":
+            data[("mvnx_joint", part, "ang", axis)] = np.sin(t) * 10 + (1 if "Left" in part else 2)
+    result = pd.DataFrame(data, index=pd.Index(t, name="t"))
+    result.columns.names = ["data_format", "body_part", "channel", "axis"]
+    return result
+
+
+def tug_with_still_start() -> pd.DataFrame:
+    """Standing for 2 s, then walking: the TUG interval does not start at the first sample."""
+    return synthetic_motion(count=900, pause=(0, 2.0))
+
+
+GAIT_CASES = {
+    "single_bout": lambda: (synthetic_motion(), 60),
+    "single_bout_100hz": lambda: (synthetic_motion(count=1000, fs=100), 100),
+    "two_bouts": lambda: (synthetic_motion(count=1200, pause=(7.0, 9.0)), 60),
+}
+TUG_CASES = {
+    "walk": lambda: (synthetic_motion(), 60),
+    "still_start": lambda: (tug_with_still_start(), 60),
+}

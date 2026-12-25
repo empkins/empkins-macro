@@ -120,27 +120,61 @@ def extract_expert_features(
 
 
 def extract_spatio_temporal_features(
-    data: pd.DataFrame, feature_dict: dict[str, dict[str, Any]] | None = None
-) -> (pd.DataFrame, "StrideDetection"):
+    data: pd.DataFrame,
+    feature_dict: dict[str, dict[str, Any] | Sequence[dict[str, Any]]] | None = None,
+    *,
+    sampling_rate_hz: float = 60,
+) -> tuple[pd.DataFrame, "StrideDetection"]:
+    """Extract aggregated spatio-temporal gait features.
+
+    Runs :meth:`StrideDetection.extract <empkins_macro.feature_extraction.spatio_temporal.StrideDetection.extract>`
+    and aggregates the per-stride gait parameters with generic feature functions.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Xsens data (see :class:`~empkins_macro.feature_extraction.spatio_temporal.StrideDetection`). It is not
+        modified.
+    feature_dict : dict, optional
+        Generic feature name -> parameter dict (or list of parameter dicts) applied to the gait parameters. Defaults
+        to the mean of all gait parameters.
+    sampling_rate_hz : float, optional
+        Sampling rate of ``data`` in Hz. The default (60 Hz) is the rate that was hard-coded before; the time index of
+        ``data`` must match it.
+
+    Returns
+    -------
+    tuple of (:class:`~pandas.DataFrame`, StrideDetection)
+        Aggregated features (an empty frame with the usual index names if no stride was detected) and the executed
+        stride detection.
+
+    Raises
+    ------
+    ValueError
+        If a feature name is unknown or the data/sampling rate are invalid (see ``StrideDetection.extract``).
+    """
     from empkins_macro.feature_extraction import generic, spatio_temporal
 
-    sd = spatio_temporal.StrideDetection(data)
-    sd.calc_spatio_temporal_features()
+    sd = spatio_temporal.StrideDetection().extract(data, sampling_rate_hz=sampling_rate_hz)
+    if sd.features_.empty:
+        index = pd.MultiIndex.from_arrays(
+            [[]] * 6, names=["feature_type", "body_part", "channel", "type", "metric", "axis"]
+        )
+        return pd.DataFrame(index=index, columns=["data"], dtype=float), sd
 
-    feature_funcs = dict(getmembers(generic, isfunction))
-    feature_funcs = {key: val for key, val in feature_funcs.items() if not str(key).startswith("_")}
-
-    result_list = []
+    feature_funcs = {name: getattr(generic, name) for name in generic.__all__}
 
     if feature_dict is None:
         feature_dict = feature_dict_all
 
+    result_list = []
     for feature_name, param_list in feature_dict.items():
-        assert feature_name in feature_funcs, f"Function {feature_name} not found!"
+        if feature_name not in feature_funcs:
+            raise ValueError(f"Unknown feature: {feature_name!r}")
         if isinstance(param_list, dict):
             param_list = [param_list]
         for param_dict in param_list:
-            result_list.append(feature_funcs[feature_name](data=sd.features, **param_dict))
+            result_list.append(feature_funcs[feature_name](data=sd.features_, system="xsens", **param_dict))
 
     result_data = pd.concat(result_list)
     result_data = pd.concat({"gait": result_data}, names=["feature_type"])
@@ -149,13 +183,32 @@ def extract_spatio_temporal_features(
     return result_data, sd
 
 
-def extract_tug_features(data: pd.DataFrame) -> pd.DataFrame:
-    from empkins_macro.feature_extraction.tug._tug import TUG  # pylint: disable=import-outside-toplevel
+def extract_tug_features(data: pd.DataFrame, *, sampling_rate_hz: float = 60) -> pd.DataFrame:
+    """Extract Timed-Up-and-Go features.
 
-    tug = TUG(data)
-    tug.extract_tug_features()
+    Thin wrapper around :class:`~empkins_macro.feature_extraction.tug.TUG`.
 
-    return tug.features
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Xsens data (see :class:`~empkins_macro.feature_extraction.tug.TUG`). It is not modified.
+    sampling_rate_hz : float, optional
+        Sampling rate of ``data`` in Hz. The default (60 Hz) is the rate that was implicitly assumed before; the time
+        index of ``data`` must match it.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Column ``data`` indexed by ``features``.
+
+    Raises
+    ------
+    ValueError
+        If the data/sampling rate are invalid or no TUG movement or standing transition is found.
+    """
+    from empkins_macro.feature_extraction.tug import TUG  # pylint: disable=import-outside-toplevel
+
+    return TUG().extract(data, sampling_rate_hz=sampling_rate_hz).features_
 
 
 def extract_temporal_features(
