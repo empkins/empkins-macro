@@ -18,6 +18,7 @@ from empkins_macro.utils._types import str_t
 def below_threshold(
     data: pd.DataFrame,
     body_part: str_t,
+    sampling_rate: float,
     data_format: str | None = "calc",
     channel: str | None = "vel",
     axis: str | None = "norm",
@@ -25,14 +26,33 @@ def below_threshold(
     system: MOTION_CAPTURE_SYSTEM | None = "xsens",
     **kwargs,
 ) -> pd.DataFrame:
+    """Compute the periods in which the velocity is below a fraction of its maximum.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion capture data; its index contains the sample times in seconds.
+    body_part : str or list of str
+        Body part(s); periods are those in which all are below the threshold.
+    sampling_rate : float
+        Sampling rate of ``data`` in Hz (required, no default). It must match the index of ``data`` (sample spacing
+        ``1 / sampling_rate``); it defines the recording length and the event durations.
+    **kwargs
+        Further parameters (e.g., ``suffix``); the remaining parameters are described by the signature defaults.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``.
+    """
     name = "below_threshold"
     if kwargs.get("suffix", False):
         name += f"_{threshold}"
 
     body_part_name, body_part = _extract_body_part(system=system, body_parts=body_part)
-    start_end_below = _below_threshold_per_body_part(data, data_format, body_part, channel, threshold)
+    start_end_below = _below_threshold_per_body_part(data, data_format, body_part, channel, threshold, sampling_rate)
 
-    out = compute_params_from_start_end_time_array(start_end_below, data)
+    out = compute_params_from_start_end_time_array(start_end_below, data, sampling_rate)
     out = {(body_part_name, name, channel, axis): out}
     out = pd.concat(out, names=_INDEX_LEVELS)
     out = out.reorder_levels(_INDEX_LEVELS_OUT)
@@ -46,6 +66,7 @@ def _below_threshold_per_body_part(
     body_part: Sequence[str],
     channel: str,
     threshold: float,
+    sampling_rate: float,
 ) -> pd.DataFrame:
     below_thres_list = []
     for part in body_part:
@@ -58,4 +79,4 @@ def _below_threshold_per_body_part(
     out = np.sum(out, axis=0) == len(body_part)
     start_end = bp.utils.array_handling.bool_array_to_start_end_array(out)
 
-    return start_end_array_indices_to_time(data, start_end)
+    return start_end_array_indices_to_time(data, start_end, sampling_rate)

@@ -1,3 +1,5 @@
+"""Stride detection and spatio-temporal gait features of Xsens (MVNX) data as a tpcp algorithm."""
+
 import numpy as np
 import pandas as pd
 
@@ -9,44 +11,239 @@ except ImportError as e:
 
 from scipy.signal import find_peaks
 from scipy.spatial.transform import Rotation
+from tpcp import make_action_safe
+from typing_extensions import Self
+from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
+from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw
+from empkins_macro.feature_extraction._time_index import warn_if_index_gaps, warn_if_rate_mismatch
 
 
-class StrideDetection:
-    data = pd.DataFrame
-    _min_vel_event_list: dict[str, pd.DataFrame]
-    _sequence_list: dict[str, pd.DataFrame]
-    features: pd.DataFrame
+class StrideDetection(_AlgorithmWithResults):
+    """Detect strides and compute spatio-temporal gait parameters.
 
-    def __init__(self, data: pd.DataFrame) -> None:
-        self.data = data
-        self._stride_detection()
-        self._clean_min_vel_event_list()
+    The computation runs in explicit actions (the constructor only stores parameters):
+
+    - :meth:`detect` finds the strides and walking bouts of both feet,
+    - :meth:`calc_spatio_temporal_features` computes the gait parameters of the detected strides,
+    - :meth:`extract` runs both.
+
+    All actions return ``self``; results are stored in attributes with a trailing underscore and are removed at the
+    start of every action (also after a failed run).
+
+    Parameters
+    ----------
+    turning_threshold_deg : float
+        Strides whose absolute hip turning angle is not below this threshold (degrees) are dropped.
+    max_stride_time_sec : float
+        Strides that last this long (seconds) or longer are dropped. Must be positive.
+    event_distance_m : float
+        Minimum distance between both feet (meters) of a stride event (peak height).
+    event_prominence_m : float
+        Minimum prominence (meters) of the foot-distance peaks.
+    quaternion_order : {"xyzw", "wxyz"}
+        Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3`` of the
+        MVNX reader). The legacy implementation interpreted them as ``xyzw``.
+
+    Attributes
+    ----------
+    data_ : pd.DataFrame
+        Copy of the input (a ``DatetimeIndex`` converted to seconds since the first sample).
+    sampling_rate_hz_ : float
+        Sampling rate passed to :meth:`detect`.
+    stride_events_ : dict of pd.DataFrame
+        Cleaned stride events of the ``"left"`` and ``"right"`` foot (index: stride id, columns ``start``, ``end``,
+        ``tc``, ``ic``, ``min_vel``, ``pre_ic``, ``hip_turn``; times in seconds). Empty if no stride was found.
+    walking_bouts_ : dict of pd.DataFrame
+        Start and end (seconds) of the walking bouts of each foot. Empty if no stride was found.
+    features_ : pd.DataFrame
+        Gait parameters per stride (index ``side``, ``s_id``; columns ``data_format``, ``body_part``, ``channel``,
+        ``axis``). Empty (with the same index/column names) if a foot has no stride.
+    """
+
+    turning_threshold_deg: float
+    max_stride_time_sec: float
+    event_distance_m: float
+    event_prominence_m: float
+    quaternion_order: QuaternionOrder
+
+    data_: pd.DataFrame
+    sampling_rate_hz_: float
+    stride_events_: dict[str, pd.DataFrame]
+    walking_bouts_: dict[str, pd.DataFrame]
+    features_: pd.DataFrame
+
+    _action_methods = ("detect", "extract", "calc_spatio_temporal_features")
+
+    def __init__(
+        self,
+        *,
+        turning_threshold_deg: float = 5.0,
+        max_stride_time_sec: float = 2.0,
+        event_distance_m: float = 0.4,
+        event_prominence_m: float = 0.2,
+        quaternion_order: QuaternionOrder = "xyzw",
+    ) -> None:
+        self.turning_threshold_deg = turning_threshold_deg
+        self.max_stride_time_sec = max_stride_time_sec
+        self.event_distance_m = event_distance_m
+        self.event_prominence_m = event_prominence_m
+        self.quaternion_order = quaternion_order
+
+    @make_action_safe
+    def detect(self, data: pd.DataFrame, *, sampling_rate_hz: float) -> Self:
+        """Detect the strides and walking bouts of both feet.
+
+        Parameters
+        ----------
+        data : pd.DataFrame
+            Xsens data with the columns ``mvnx_segment`` (segments ``LeftFoot``, ``RightFoot``, ``Pelvis``;
+            channels ``pos``, ``vel``, ``ori``) and ``mvnx_joint`` (knee and elbow angles). The index must be strictly
+            increasing time in seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
+            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not modified.
+        sampling_rate_hz : float
+            Sampling rate of ``data`` in Hz.
+
+        Returns
+        -------
+        Self
+            The instance with ``data_``, ``sampling_rate_hz_``, ``stride_events_`` and ``walking_bouts_``.
+
+        Raises
+        ------
+        TypeError
+            If ``data`` is not a data frame.
+        ValueError
+            If the sampling rate, thresholds, time index or quaternions are invalid.
+        """
+        self._clear_results()
+        try:
+            self._validate_and_store(data, sampling_rate_hz)
+            self._stride_detection()
+            self._clean_min_vel_event_list(self.turning_threshold_deg, self.max_stride_time_sec)
+        except Exception:
+            self._clear_results()
+            raise
+        return self
+
+    @make_action_safe
+    def extract(self, data: pd.DataFrame, *, sampling_rate_hz: float) -> Self:
+        """Detect strides and calculate the spatio-temporal features (:meth:`detect` + features).
+
+        Parameters
+        ----------
+        data : pd.DataFrame
+            See :meth:`detect`.
+        sampling_rate_hz : float
+            Sampling rate of ``data`` in Hz.
+
+        Returns
+        -------
+        Self
+            The instance with all results of :meth:`detect` and ``features_``. If the run fails, no result remains.
+        """
+        try:
+            self.detect(data, sampling_rate_hz=sampling_rate_hz)
+            return self.calc_spatio_temporal_features(sampling_rate_hz=sampling_rate_hz)
+        except Exception:
+            self._clear_results()
+            raise
 
     @property
     def gait_data(self) -> pd.DataFrame:
-        return _cut_data(
-            self.data, self._sequence_list["left"]
-        )  # for now just take the left walking bouts, should be changed in the future
+        """Data of the walking bouts (currently those of the left foot)."""
+        return _cut_data(self.data_, self.walking_bouts_["left"])  # for now only the left bouts
 
     @property
     def joint_data(self) -> pd.DataFrame:
-        return self.data["mvnx_joint"]
+        """Joint data of the (time-index normalized) input."""
+        return self.data_["mvnx_joint"]
 
     @property
     def segment_data(self) -> pd.DataFrame:
-        return self.data["mvnx_segment"]
+        """Segment data of the (time-index normalized) input."""
+        return self.data_["mvnx_segment"]
 
-    def calc_spatio_temporal_features(self, sampling_rate: float = 60) -> None:
+    @make_action_safe
+    def calc_spatio_temporal_features(self, sampling_rate_hz: float | None = None) -> Self:
+        """Calculate the spatio-temporal gait parameters of the strides found by :meth:`detect`.
+
+        Parameters
+        ----------
+        sampling_rate_hz : float, optional
+            Sampling rate in Hz used to convert the stride event times (seconds) into samples. Defaults to the rate
+            passed to :meth:`detect`.
+
+        Returns
+        -------
+        Self
+            The instance with ``features_`` (empty if a foot has no stride). A ``UserWarning`` is issued if the time
+            index has gaps (largest step > 1.5 sample periods): ``gait_velocity`` and ``cadence`` are derived from
+            sample counts and would be biased.
+
+        Raises
+        ------
+        ValueError
+            If :meth:`detect` has not been called or ``sampling_rate_hz`` is invalid.
+        """
+        if hasattr(self, "features_"):
+            del self.features_
+        if not hasattr(self, "stride_events_"):
+            raise ValueError("Call detect before calculating gait features")
+        sampling_rate = self.sampling_rate_hz_ if sampling_rate_hz is None else sampling_rate_hz
+        if not np.isfinite(sampling_rate) or sampling_rate <= 0:
+            raise ValueError("sampling_rate_hz must be finite and positive")
+        warn_if_index_gaps(self.data_.index, sampling_rate)
+        try:
+            self.features_ = self._spatio_temporal_features(sampling_rate)
+        except Exception:
+            if hasattr(self, "features_"):
+                del self.features_
+            raise
+        return self
+
+    def _validate_and_store(self, data: pd.DataFrame, sampling_rate_hz: float) -> None:
+        if not np.isfinite(sampling_rate_hz) or sampling_rate_hz <= 0:
+            raise ValueError("sampling_rate_hz must be finite and positive")
+        if (
+            self.max_stride_time_sec <= 0
+            or self.turning_threshold_deg < 0
+            or self.event_distance_m < 0
+            or self.event_prominence_m < 0
+        ):
+            raise ValueError("Gait thresholds must be nonnegative and max_stride_time_sec positive")
+        if not isinstance(data, pd.DataFrame):
+            raise TypeError("data must be a pandas DataFrame")
+        work = data.copy(deep=True)
+        if isinstance(work.index, pd.DatetimeIndex) and len(work):
+            work.index = pd.Index((work.index - work.index[0]).total_seconds(), name="t")
+        if work.empty or not work.index.is_monotonic_increasing or not work.index.is_unique:
+            raise ValueError("Gait input must contain samples with a strictly increasing time index")
+        if not np.isfinite(work.index.to_numpy(dtype=float)).all():
+            raise ValueError("Gait time index must be finite seconds")
+        warn_if_rate_mismatch(work, sampling_rate_hz)
+        self.sampling_rate_hz_ = sampling_rate_hz
+        self.data_ = work
+
+    def _spatio_temporal_features(self, sampling_rate: float) -> pd.DataFrame:
+        if any(events.empty for events in self.stride_events_.values()):
+            return pd.DataFrame(
+                index=pd.MultiIndex.from_arrays([[], []], names=["side", "s_id"]),
+                columns=pd.MultiIndex.from_arrays(
+                    [[], [], [], []], names=["data_format", "body_part", "channel", "axis"]
+                ),
+                dtype=float,
+            )
         temporal_paras = TemporalParameterCalculation()
         temporal_paras = temporal_paras.calculate(
-            stride_event_list=self._min_vel_event_list,
+            stride_event_list=self.stride_events_,
             sampling_rate_hz=1,  # calculations were done in seconds not samples
         )
 
         temporal_features = pd.concat(temporal_paras.parameters_, names=["side", "s_id"])
 
         columns = pd.MultiIndex.from_product(
-            [["gait_features"], ["TemporalFeatures"], temporal_features.columns, ["0"]]
+            [["gait_features"], ["TemporalFeatures"], temporal_features.columns, ["0"]],
+            names=["data_format", "body_part", "channel", "axis"],
         )
 
         temporal_features.columns = columns
@@ -54,27 +251,25 @@ class StrideDetection:
         # convert to match gaitmap definition
         df_left = _convert_position_and_orientation(
             self.segment_data["LeftFoot"][["pos", "ori"]],
-            self._min_vel_event_list["left"],
-            self._sequence_list["left"],
+            self.stride_events_["left"],
+            self.walking_bouts_["left"],
+            quaternion_order=self.quaternion_order,
         )
         df_right = _convert_position_and_orientation(
             self.segment_data["RightFoot"][["pos", "ori"]],
-            self._min_vel_event_list["right"],
-            self._sequence_list["right"],
+            self.stride_events_["right"],
+            self.walking_bouts_["right"],
+            quaternion_order=self.quaternion_order,
         )
 
         # match to sampling rate
-        _min_vel_event_list_matched = self._min_vel_event_list.copy()
-        _min_vel_event_list_matched["left"] = (
-            self._min_vel_event_list["left"][["start", "end", "tc", "ic", "min_vel", "pre_ic"]] * sampling_rate
-        )
-        _min_vel_event_list_matched["right"] = (
-            self._min_vel_event_list["right"][["start", "end", "tc", "ic", "min_vel", "pre_ic"]] * sampling_rate
-        )
+        matched_stride_events = self.stride_events_.copy()
+        matched_stride_events["left"] = _times_to_positions(self.stride_events_["left"], self.data_.index)
+        matched_stride_events["right"] = _times_to_positions(self.stride_events_["right"], self.data_.index)
 
         spatial_paras_l = SpatialParameterCalculation()
         spatial_paras_l = spatial_paras_l.calculate(
-            stride_event_list=_min_vel_event_list_matched["left"],
+            stride_event_list=matched_stride_events["left"],
             positions=df_left["pos"],
             orientations=df_left["ori"],
             sampling_rate_hz=sampling_rate,
@@ -82,7 +277,7 @@ class StrideDetection:
 
         spatial_paras_r = SpatialParameterCalculation()
         spatial_paras_r = spatial_paras_r.calculate(
-            stride_event_list=_min_vel_event_list_matched["right"],
+            stride_event_list=matched_stride_events["right"],
             positions=df_right["pos"],
             orientations=df_right["ori"],
             sampling_rate_hz=sampling_rate,
@@ -95,31 +290,31 @@ class StrideDetection:
         paramater_df_r = paramater_df_r.join(_calc_cadence(paramater_df_r))
 
         paramater_df_l = paramater_df_l.join(
-            _calc_max_knee_flexion(self.joint_data["jLeftKnee"]["ang"], self._min_vel_event_list["left"]),
+            _calc_max_knee_flexion(self.joint_data["jLeftKnee"]["ang"], self.stride_events_["left"]),
         )
         paramater_df_r = paramater_df_r.join(
-            _calc_max_knee_flexion(self.joint_data["jRightKnee"]["ang"], self._min_vel_event_list["right"])
+            _calc_max_knee_flexion(self.joint_data["jRightKnee"]["ang"], self.stride_events_["right"])
         )
 
         paramater_df_l = paramater_df_l.join(
-            _calc_min_knee_flexion(self.joint_data["jLeftKnee"]["ang"], self._min_vel_event_list["left"]),
+            _calc_min_knee_flexion(self.joint_data["jLeftKnee"]["ang"], self.stride_events_["left"]),
         )
         paramater_df_r = paramater_df_r.join(
-            _calc_min_knee_flexion(self.joint_data["jRightKnee"]["ang"], self._min_vel_event_list["right"])
+            _calc_min_knee_flexion(self.joint_data["jRightKnee"]["ang"], self.stride_events_["right"])
         )
 
         paramater_df_l = paramater_df_l.join(
-            _calc_max_arm_flexion(self.joint_data["jLeftElbow"]["ang"], self._min_vel_event_list["left"]),
+            _calc_max_arm_flexion(self.joint_data["jLeftElbow"]["ang"], self.stride_events_["left"]),
         )
         paramater_df_r = paramater_df_r.join(
-            _calc_max_arm_flexion(self.joint_data["jRightElbow"]["ang"], self._min_vel_event_list["right"])
+            _calc_max_arm_flexion(self.joint_data["jRightElbow"]["ang"], self.stride_events_["right"])
         )
 
         paramater_df_l = paramater_df_l.join(
-            _calc_min_arm_flexion(self.joint_data["jLeftElbow"]["ang"], self._min_vel_event_list["left"]),
+            _calc_min_arm_flexion(self.joint_data["jLeftElbow"]["ang"], self.stride_events_["left"]),
         )
         paramater_df_r = paramater_df_r.join(
-            _calc_min_arm_flexion(self.joint_data["jRightElbow"]["ang"], self._min_vel_event_list["right"])
+            _calc_min_arm_flexion(self.joint_data["jRightElbow"]["ang"], self.stride_events_["right"])
         )
 
         spatial_features = pd.concat(
@@ -137,12 +332,16 @@ class StrideDetection:
 
         spatial_features.columns = columns
 
-        self.features = spatial_features.join(temporal_features)
+        return spatial_features.join(temporal_features)
 
     def _stride_detection(self) -> None:
         stride_event_times = {
-            "left": _get_stride_events_new(self.segment_data, "left"),
-            "right": _get_stride_events_new(self.segment_data, "right"),
+            "left": _get_stride_events_new(
+                self.segment_data, "left", self.event_distance_m, self.event_prominence_m, self.quaternion_order
+            ),
+            "right": _get_stride_events_new(
+                self.segment_data, "right", self.event_distance_m, self.event_prominence_m, self.quaternion_order
+            ),
         }
 
         stride_event_times = {
@@ -160,67 +359,34 @@ class StrideDetection:
             "right": _build_min_vel_event_list(stride_event_times["right"], min_vel["right"]),
         }
 
-        self._min_vel_event_list = min_vel_event_list
+        self.stride_events_ = min_vel_event_list
 
     def _clean_min_vel_event_list(self, turning_thres: float = 5, max_stride_time: float = 2) -> None:
-        # drop invalid strides, either tc or ic was not detected
-        self._min_vel_event_list = {
-            "left": self._min_vel_event_list["left"].dropna(),
-            "right": self._min_vel_event_list["right"].dropna(),
-        }
-
-        df_left = _convert_position_and_orientation(
-            self.segment_data["Pelvis"],
-            self._min_vel_event_list["left"],
-            _get_gait_sequence(self._min_vel_event_list["left"]),
-        )
-        df_right = _convert_position_and_orientation(
-            self.segment_data["Pelvis"],
-            self._min_vel_event_list["right"],
-            _get_gait_sequence(self._min_vel_event_list["right"]),
-        )
-
-        # drop turning strides (turning angle > thres)
-        self._min_vel_event_list["left"]["hip_turn"] = _calc_hip_turning_angle(df_left["ori"])
-        self._min_vel_event_list["right"]["hip_turn"] = _calc_hip_turning_angle(df_right["ori"])
-
-        self._min_vel_event_list = {
-            "left": self._min_vel_event_list["left"][abs(self._min_vel_event_list["left"]["hip_turn"]) < turning_thres],
-            "right": self._min_vel_event_list["right"][
-                abs(self._min_vel_event_list["right"]["hip_turn"]) < turning_thres
-            ],
-        }
-
-        # minimum gait_velocity
-        self._min_vel_event_list = {
-            "left": self._min_vel_event_list["left"][
-                (self._min_vel_event_list["left"]["end"] - self._min_vel_event_list["left"]["start"]) < max_stride_time
-            ],
-            "right": self._min_vel_event_list["right"][
-                (self._min_vel_event_list["right"]["end"] - self._min_vel_event_list["right"]["start"])
-                < max_stride_time
-            ],
-        }
-
-        self._sequence_list = {
-            "left": _get_gait_sequence(self._min_vel_event_list["left"]),
-            "right": _get_gait_sequence(self._min_vel_event_list["right"]),
-        }
-
-        print(
-            "{} left and {} right strides detected. ({}/{} bouts)".format(
-                len(self._min_vel_event_list["left"]),
-                len(self._min_vel_event_list["right"]),
-                len(self._sequence_list["left"]),
-                len(self._sequence_list["right"]),
-            )
-        )
+        cleaned, bouts = {}, {}
+        for side, events in self.stride_events_.items():
+            events = events.dropna()
+            if not events.empty:
+                converted = _convert_position_and_orientation(
+                    self.segment_data["Pelvis"],
+                    events,
+                    _get_gait_sequence(events),
+                    quaternion_order=self.quaternion_order,
+                )
+                events = events.assign(hip_turn=_calc_hip_turning_angle(converted["ori"]))
+                events = events[
+                    (events.hip_turn.abs() < turning_thres) & ((events.end - events.start) < max_stride_time)
+                ]
+            cleaned[side] = events
+            bouts[side] = _get_gait_sequence(events)
+        self.stride_events_ = cleaned
+        self.walking_bouts_ = bouts
 
 
 def _convert_position_and_orientation(
     data: pd.DataFrame,
     min_vel_event_list: pd.DataFrame,
     sequence_list: pd.DataFrame,
+    quaternion_order: QuaternionOrder = "xyzw",
 ) -> pd.DataFrame:
     """Convert data to match gaitmap definition.
 
@@ -230,6 +396,10 @@ def _convert_position_and_orientation(
         dataframe from Xsens system
     min_vel_event_list : :class:`~pandas.DataFrame`
         dataframe with segmented steps, according to gaitmap definition
+    sequence_list : :class:`~pandas.DataFrame`
+        Walking bouts. Unused (as on main); kept to leave the signature unchanged.
+    quaternion_order : {"xyzw", "wxyz"}
+        Order of unnamed orientation columns.
 
     Returns
     -------
@@ -262,21 +432,20 @@ def _convert_position_and_orientation(
         raise ValueError(f"Length of index ({len(multi_index)}) and data ({len(cleaned_data)}) does not match!")
 
     cleaned_data = cleaned_data.set_index(multi_index)
-    cleaned_data = cleaned_data.rename(columns={"x": "pos_x", "y": "pos_y", "z": "pos_z"})
-    cleaned_data = cleaned_data.rename(columns={"q0": "q_x", "q1": "q_y", "q2": "q_z", "q3": "q_w"})
+    positions = pd.DataFrame(
+        cleaned_data["pos"].to_numpy(), columns=["pos_x", "pos_y", "pos_z"], index=cleaned_data.index
+    )
+    orientations = pd.DataFrame(
+        as_xyzw(cleaned_data["ori"], quaternion_order), columns=["q_x", "q_y", "q_z", "q_w"], index=cleaned_data.index
+    )
+    cleaned_data = pd.concat({"pos": positions, "ori": orientations}, axis=1)
 
     return cleaned_data
 
 
 def _cut_data(data: pd.DataFrame, sequence_list: pd.DataFrame) -> pd.DataFrame:
-    cut_data = pd.DataFrame()
-
-    # cut to valid region
-    for start, end in zip(sequence_list["start"], sequence_list["end"], strict=False):
-        cut_data = cut_data.append(data.loc[start:end])
-        # cut_data = cut_data.iloc[:-1]
-
-    return cut_data
+    parts = [data.loc[start:end] for start, end in zip(sequence_list["start"], sequence_list["end"], strict=False)]
+    return pd.concat(parts) if parts else data.iloc[:0].copy()
 
 
 def _calc_max_knee_flexion(joint_angle: pd.DataFrame, min_vel_event_list: pd.DataFrame) -> pd.DataFrame:
@@ -366,21 +535,27 @@ def _get_stride_events(foot_contacts: pd.DataFrame) -> pd.DataFrame:
     return ic.join(tc)
 
 
-def _get_stride_events_new(data: pd.DataFrame, side: str) -> pd.DataFrame:
+def _get_stride_events_new(
+    data: pd.DataFrame,
+    side: str,
+    distance_threshold: float = 0.4,
+    prominence: float = 0.2,
+    quaternion_order: QuaternionOrder = "xyzw",
+) -> pd.DataFrame:
     # maximum distance between feet is possible stride event tc for foot with angle < 0 and ic for foot with angle > 0
     dist = (data["LeftFoot"]["pos"] - data["RightFoot"]["pos"]).apply(np.linalg.norm, axis=1)
 
     data_one_foot = data["LeftFoot"] if side == "left" else data["RightFoot"]
 
     forward = pd.DataFrame(
-        Rotation.from_quat(data_one_foot["ori"].to_numpy()).apply([1, 0, 0]),
+        Rotation.from_quat(as_xyzw(data_one_foot["ori"], quaternion_order)).apply([1, 0, 0]),
         columns=list("xyz"),
         index=data_one_foot["ori"].index,
     )
     floor_angle = np.rad2deg(find_unsigned_3d_angle(forward.to_numpy(), np.array([0, 0, 1]))) - 90
     floor_angle = pd.Series(floor_angle, index=forward.index)
 
-    peaks, _ = find_peaks(dist, height=0.4, prominence=0.2)
+    peaks, _ = find_peaks(dist, height=distance_threshold, prominence=prominence)
 
     angle_at_event = floor_angle.iloc[peaks]
 
@@ -407,29 +582,42 @@ def _clean_stride_events(segment_data: pd.DataFrame, stride_events: pd.DataFrame
     return stride_events
 
 
+def _times_to_positions(events: pd.DataFrame, index: pd.Index) -> pd.DataFrame:
+    """Convert event times (index labels, seconds) to sample positions in ``index``.
+
+    All events are labels of the time index (peaks, ``idxmin`` results and shifted copies of them), so their sample
+    position is looked up in the index instead of calculating ``time * sampling_rate``. This is exact for any
+    timestamps, including rounded or jittered ones (e.g. integer milliseconds / 1000 of the MVNX reader). On a regular
+    grid starting at 0 it is identical to ``time * sampling_rate``. NaN stays NaN.
+
+    Raises
+    ------
+    ValueError
+        If an event time is not a label of ``index`` (should not happen).
+    """
+    columns = ["start", "end", "tc", "ic", "min_vel", "pre_ic"]
+    times = events[columns]
+    positions = pd.DataFrame(np.nan, index=times.index, columns=columns)
+    for column in columns:
+        valid = times[column].notna()
+        found = index.get_indexer(times.loc[valid, column])
+        if (found < 0).any():
+            raise ValueError(f"Stride event times of {column!r} are not part of the time index")
+        positions.loc[valid, column] = found.astype(float)
+    return positions
+
+
 def _find_matching_stride_events(stride_events: pd.DataFrame) -> pd.DataFrame:
-    # diff = stride_events["ic"].count() - stride_events["tc"].count()
-
-    # positive = (stride_events["tc"] - stride_events["ic"]) > 0
-
-    # does the number of stride events match and the ic event is always after the tc event
-    # if diff == 0 & positive.count() == 0:
-    #    return stride_events
-
-    # shift tc by -1
-    stride_events["tc_shifted"] = stride_events["tc"].shift(-1)
-
-    # print(stride_events)
-
-    # find ic in between tc(x) and tc(x-1)
-    stride_events["ic"] = pd.DataFrame(
-        [
-            stride_events.query("@tc < ic < @tc_shifted")["ic"].head(1).values
-            for tc, tc_shifted in zip(stride_events["tc"], stride_events["tc_shifted"], strict=False)
-        ]
-    )
-
-    return stride_events[["tc", "ic"]]
+    """Pair every tc with the first ic before the next tc (NaN if there is none)."""
+    tc = stride_events["tc"].dropna().sort_values().to_numpy()
+    ic = stride_events["ic"].dropna().sort_values().to_numpy()
+    # first ic between this tc and the next tc; the last tc has no successor and therefore no ic (as before)
+    ends = np.append(tc[1:], np.nan)[: len(tc)]
+    pairs = []
+    for start, end in zip(tc, ends, strict=True):
+        inside = ic[(ic > start) & (ic < end)]
+        pairs.append((start, inside[0] if len(inside) else np.nan))
+    return pd.DataFrame(pairs, columns=["tc", "ic"], dtype=float)
 
 
 def _get_stride_event_times(stride_events_cleaned: pd.DataFrame) -> pd.DataFrame:
@@ -487,26 +675,12 @@ def _build_min_vel_event_list(stride_events_cleaned: pd.DataFrame, min_vel_event
 
 
 def _get_gait_sequence(min_vel_events: pd.DataFrame) -> pd.DataFrame:
-    # find breaks in index
-    min_vel_events = min_vel_events.assign(cont=np.ediff1d(min_vel_events.index, to_begin=1))
-
-    sequ = min_vel_events[min_vel_events["cont"] > 1]
-
-    if sequ.empty:
-        return pd.DataFrame(
-            [[min_vel_events.iloc[0]["start"], min_vel_events.iloc[-1]["end"]]],
-            columns=["start", "end"],
-        )
-
-    min_vel_events["end_shifted"] = min_vel_events["end"].shift(1)
-
-    # get start and end of all "middle" sequences
-    sequ = min_vel_events[min_vel_events["cont"] > 1][["start", "end_shifted"]]
-    sequ = sequ.rename({"end_shifted": "end"}, axis=1)
-
-    # add first start and last end
-    sequ = sequ.append(pd.DataFrame([[np.nan, np.nan]], columns=["start", "end"]))
-    sequ["start"] = sequ["start"].shift(1, fill_value=min_vel_events.iloc[0]["start"])
-    sequ.iloc[-1]["end"] = min_vel_events.iloc[-1]["end"]
-
-    return sequ.set_index(np.arange(len(sequ.index)))
+    """Group consecutive stride IDs; no detected strides means no walking bouts."""
+    if min_vel_events.empty:
+        return pd.DataFrame(columns=["start", "end"], dtype=float)
+    split = np.flatnonzero(np.diff(min_vel_events.index.to_numpy()) != 1) + 1
+    groups = np.split(np.arange(len(min_vel_events)), split)
+    return pd.DataFrame(
+        [(min_vel_events.iloc[g[0]]["start"], min_vel_events.iloc[g[-1]]["end"]) for g in groups],
+        columns=["start", "end"],
+    )

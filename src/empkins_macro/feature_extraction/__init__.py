@@ -1,3 +1,5 @@
+from empkins_macro.feature_extraction._base_algorithm import BaseAlgorithm
+from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
 from empkins_macro.feature_extraction.feature_extraction import (
     clean_features,
     condition_difference,
@@ -10,6 +12,8 @@ from empkins_macro.feature_extraction.feature_extraction import (
 )
 
 __all__ = [
+    "BaseAlgorithm",
+    "MotionFeatureExtractor",
     "clean_features",
     "condition_difference",
     "extract_expert_features",
