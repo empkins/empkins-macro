@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
+
+Affected feature names: `fft_aggregated_centroid`, `fft_aggregated_variance`, `fft_aggregated_skew` and
+`fft_aggregated_kurtosis`, produced by the generic features `fft_aggregated` and `fft_aggregated_nan_safe`
+and the `*_norm` variants (see below).
+
+- **Before:** `np.nansum(data, axis=0) != 0` was evaluated on all axes at once. For more than one axis it raised, the
+  slice was skipped, and `extract_generic_features` ended in `ValueError: No objects to concatenate` (reproduced with a
+  3-axis `vel` slice: crash for `fft_aggregated`, `fft_aggregated_nan_safe` and any combination with other features).
+  Single-axis data worked.
+- **Now:** the aggregate is computed per axis and yields one row per axis (x, y, z). Values are pinned against an
+  independent numpy reference.
+- `fft_aggregated(data, param)` returns exactly one aggregate per call (default `"centroid"`); passing several raises
+  a `ValueError` instead of silently returning only the first. The generic wrappers still call it once per aggregate.
+- NaN is returned if an axis is empty, contains non-finite values or is all zero.
+- `fft_aggregated_nan_safe` uses the longest section in which **all** axes are finite (before: only the first column
+  was inspected).
+- `fft_aggregated_nan_safe`: data containing infinite values now yields a value (computed on the longest all-finite
+  section) instead of NaN, and data without any finite section yields NaN instead of crashing.
+- `fft_aggregated_norm` and `fft_aggregated_norm_nan_safe` now also require exactly one aggregate (before, several
+  were accepted and only the first was used silently). Values for one aggregate are identical to before
+  (e.g. centroid 9.23071598111995 on the test signal). `fft_aggregated_norm_nan_safe` uses the same
+  longest-all-finite-section selection: empty or all-NaN data yields NaN instead of an `argmax` crash, and rows with
+  infinite values are excluded.
+- `fft_aggregated_kurtosis` follows tsfresh's formula, which is not the standardized fourth moment.
+- Single-axis data that already worked is numerically unchanged (e.g. centroid 14.966293601942013 before and after),
+  with one exception: a signal whose samples sum to exactly 0 used to give NaN and now gives its value (e.g.
+  `[1, -1] * 32` -> centroid `32.0`; a sine with an integer number of periods sums to ~1e-15, not exactly 0, and was
+  already computed).
+
 ### Result correction: "no period detected" (requires BioPsyKit >= 0.15)
 
 `static_periods`, `below_threshold` and `euclidean_distance` now return explicit values when no period is detected at
