@@ -1,9 +1,8 @@
 # Module for PSD feature extraction of postural cop data.
-from typing import Self
-
 import numpy as np
 import pandas as pd
 from tpcp import Algorithm
+from typing_extensions import Self
 
 
 class PsdFeatureExtraction(Algorithm):
@@ -37,9 +36,9 @@ class PsdFeatureExtraction(Algorithm):
             return frequency_hz[np.argmax(psd)] if len(psd) > 0 else np.nan
 
         def spectral_skewness():
-            m2 = np.sum((frequency_hz ** 2) * psd) * df
-            m3 = np.sum((frequency_hz ** 3) * psd) * df
-            return m3 / (m2 ** 1.5) if m2 > 0 else np.nan
+            m2 = np.sum((frequency_hz**2) * psd) * df
+            m3 = np.sum((frequency_hz**3) * psd) * df
+            return m3 / (m2**1.5) if m2 > 0 else np.nan
 
         def bandwidth_95():
             cumulative_power = np.cumsum(psd) * df
@@ -69,7 +68,6 @@ class PsdFeatureExtraction(Algorithm):
         }
 
     def run(self, data: pd.DataFrame, label: str = "") -> Self:
-
         # TODO: define standardised format for PSD data
 
         if not isinstance(data, pd.DataFrame):

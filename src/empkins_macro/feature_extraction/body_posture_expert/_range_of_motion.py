@@ -1,7 +1,9 @@
 from collections.abc import Sequence
+
 import numpy as np
 import pandas as pd
 from scipy.spatial.transform import Rotation as R
+
 from empkins_macro.feature_extraction.body_posture_expert._utils import (
     _INDEX_LEVELS_OUT,
 )

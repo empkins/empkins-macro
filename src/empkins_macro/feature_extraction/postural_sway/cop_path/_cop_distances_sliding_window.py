@@ -20,7 +20,6 @@ class CopDistanceCalculationSlidingWindow(Algorithm):
     prepro_algo: Parameter[BaseFilter | None]
     distance_algo: Parameter[CopDistanceCalculation | None]
 
-
     feature_data_: pd.DataFrame
 
     def __init__(
@@ -28,7 +27,7 @@ class CopDistanceCalculationSlidingWindow(Algorithm):
         *,
         window_size_sec: int = 60,
         overlap_percent: float = 75,
-        prepro_algo: BaseFilter| None = None,
+        prepro_algo: BaseFilter | None = None,
         distance_algo: CopDistanceCalculation | None = None,
     ):
         """
@@ -36,12 +35,12 @@ class CopDistanceCalculationSlidingWindow(Algorithm):
         """
         self.window_size_sec = window_size_sec
         self.overlap_percent = overlap_percent
-        self.prepro_algo = prepro_algo # may be None or an Algorithm-like object with .apply/.output_
-        self.distance_algo = distance_algo # may be None or any Algorithm with .apply() + feature_data_
+        self.prepro_algo = prepro_algo  # may be None or an Algorithm-like object with .apply/.output_
+        self.distance_algo = distance_algo  # may be None or any Algorithm with .apply() + feature_data_
 
     @staticmethod
     def _sliding_window_path_length(
-        cop_data: pd.DataFrame| pd.Series, sampling_rate_hz: float, window_size_sec: int, overlap_percent: float
+        cop_data: pd.DataFrame | pd.Series, sampling_rate_hz: float, window_size_sec: int, overlap_percent: float
     ) -> list[Any]:
         """
         Calculate the sum of COP distances within sliding windows.
@@ -53,10 +52,7 @@ class CopDistanceCalculationSlidingWindow(Algorithm):
             distances = pd.Series(cop_data)
 
         sw = sliding_window(
-            data=distances,
-            sampling_rate=sampling_rate_hz,
-            window_sec=window_size_sec,
-            overlap_percent=overlap_percent
+            data=distances, sampling_rate=sampling_rate_hz, window_sec=window_size_sec, overlap_percent=overlap_percent
         )
 
         sum_distances = []
@@ -66,10 +62,7 @@ class CopDistanceCalculationSlidingWindow(Algorithm):
 
         return sum_distances
 
-    def apply(
-            self,
-            cop_data: pd.DataFrame,
-            sampling_rate_hz: float) -> Self:
+    def apply(self, cop_data: pd.DataFrame, sampling_rate_hz: float) -> Self:
         """Apply the sliding window path length calculation algorithm.
 
         Parameters
@@ -98,7 +91,7 @@ class CopDistanceCalculationSlidingWindow(Algorithm):
         if self.distance_algo is None:
             self.distance_algo = CopDistanceCalculation()
 
-        self.distance_algo.apply(data = cop_data)
+        self.distance_algo.apply(data=cop_data)
         cop_dist_df = self.distance_algo.feature_data_
 
         distance_sums = self._sliding_window_path_length(

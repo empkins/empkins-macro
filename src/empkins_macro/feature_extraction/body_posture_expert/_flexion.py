@@ -1,16 +1,19 @@
 from collections.abc import Sequence
+
 import pandas as pd
+
 from empkins_macro.feature_extraction.body_posture_expert._utils import (
     _INDEX_LEVELS_OUT,
 )
 
+
 def flexion(
-        data: pd.DataFrame,
-        body_part: Sequence[str],
-        data_format: str | None = "global_pose",
-        channel: str | None = "pos_global",
-        axis: str | None = "norm",
-        **kwargs,
+    data: pd.DataFrame,
+    body_part: Sequence[str],
+    data_format: str | None = "global_pose",
+    channel: str | None = "pos_global",
+    axis: str | None = "norm",
+    **kwargs,
 ) -> pd.DataFrame:
     out = data.loc[:, pd.IndexSlice[data_format, body_part[0], channel, axis]]
     out = out.max() - out.min()

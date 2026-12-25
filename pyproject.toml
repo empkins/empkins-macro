@@ -6,69 +6,54 @@ authors = [
     { name = "Robert Richer", email = "robert.richer@fau.de" },
     { name = "Luca Abel", email = "luca.abel@fau.de" },
 ]
+readme = "README.md"
 requires-python = ">=3.10,<4.0"
 dependencies = [
-    "stumpy", # required by tsfresh, needs to be added manually to avoid numba version conflicts
-    "tsfresh>=0,<1",
-    "biopsykit",
-    "empkins-io",
-    "setuptools" # required by tsfresh
+    "numpy>=1.26",
+    "pandas>=2.1,<3",
+    "scipy>=1.11,<2",
+    "biopsykit>=0.15,<1",
+    "tpcp>=2.2,<3",
+    "typing-extensions>=4.5",
+    "scikit-learn>=1.3",
+    "tsfresh>=0.21,<1",
+    "empkins-io @ git+https://github.com/empkins/empkins-io.git@main",
 ]
+
+[project.urls]
+Repository = "https://github.com/empkins/empkins-macro"
+
+[project.optional-dependencies]
+gait = ["gaitmap>=2.6,<3"]
 
 [dependency-groups]
-dev = [
-    "ruff>=0,<1",
-    "ipykernel>=6.29.5,<7",
-    "ipympl>=0.9.6,<0.10",
-]
-
-[tool.uv.sources]
-biopsykit = { git = "https://github.com/mad-lab-fau/BioPsyKit.git", branch = "main" }
-#biopsykit = { path = "../BioPsyKit", editable = true }
-#empkins-io = { git = "https://github.com/empkins/empkins-io.git", branch = "main" }
-empkins-io = { path = "../empkins-io", editable = true }
+dev = ["pytest>=8,<10", "pytest-cov>=6,<8", "numpydoc>=1.8", "ruff>=0.9,<1", "poethepoet>=0.32,<1", "tomli>=2; python_version < '3.11'", "packaging>=23"]
+notebooks = ["ipykernel>=6", "ipympl>=0.9", "ipywidgets>=8"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
-[tool.black]
-line-length = 120
-target-version = ['py310']
-exclude = '''
-(
-  /(
-      \.eggs         # exclude a few common directories in the
-    | \.git          # root of the project
-    | \.hg
-    | \.mypy_cache
-    | \.tox
-    | \.venv
-    | _build
-    | docs
-    | build
-    | dist
-    | \.virtual_documents
-  )/
-)
-'''
-
-[tool.isort]
-profile = "black"
-multi_line_output = 3
-line_length = 120
-skip_gitignore = true
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
 
 [tool.poe.tasks]
-_format = "ruff format ."
-_auto_fix = "ruff check . --fix-only --show-fixes --exit-zero"
-_auto_fix_unsafe = "ruff check . --fix-only --show-fixes --exit-zero --unsafe-fixes"
-format = ["_auto_fix", "_format"]
-format_unsafe = ["_auto_fix_unsafe", "_format"]
-lint = { cmd = "ruff check src --fix", help = "Lint all files with ruff." }
-_lint_ci = "ruff check src --output-format=github"
-_check_format = "ruff format . --check"
-ci_check = { sequence = ["_check_format", "_lint_ci"], help = "Check all potential format and linting issues." }
-test = { cmd = "pytest --cov=empkins_macro --cov-report=xml", help = "Run Pytest with coverage." }
-update_version = { "script" = "_tasks:task_update_version" }
-default = { sequence = ["format", "lint", "test"], help = "Run the default pipeline, consisting of formatting, linting, and testing." }
+format = "ruff format src tests"
+lint = "ruff check src tests --select E9,F63,F7,F82,NPY201"
+lint_strict = "ruff check src tests"
+format_check = "ruff format src tests --check"
+ci_check = ["lint", "format_check"]
+test = "pytest --cov=empkins_macro --cov-report=xml"
+deps_remote = { script = "_tasks:task_deps_remote()", help = "Sync the environment to the locked remote dependencies (keeps all extras)." }
+deps_local = { script = "_tasks:task_deps_local()", help = "Sync to the lock, then overlay the checkouts in UV_LOCAL_EDITABLES as editable installs." }
+deps_status = { script = "_tasks:task_deps_status()", help = "Show where biopsykit, empkins-io, empkins-macro and other editables come from." }
+update_version = {script = "_tasks:task_update_version"}
+register_ipykernel = "python -m ipykernel install --user --name empkins-macro --display-name empkins-macro"
+remove_ipykernel = "jupyter kernelspec uninstall empkins-macro"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.poe.executor]
+type = "simple"

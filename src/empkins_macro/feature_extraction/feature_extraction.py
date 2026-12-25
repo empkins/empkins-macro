@@ -1,6 +1,9 @@
 from collections.abc import Sequence
 from inspect import getmembers, isfunction
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from empkins_macro.feature_extraction.spatio_temporal import StrideDetection
 
 import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
