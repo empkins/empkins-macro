@@ -5,11 +5,14 @@ Usage (with a checkout/export of main first on the import path)::
     PYTHONPATH=<main>/src python tests/data/generate_cop_main_reference.py <repo root> tests/data/cop_main_reference.json
 """
 
-import json, sys
-import numpy as np, pandas as pd
+import json
+import sys
+
+import numpy as np
+import pandas as pd
 
 sys.path.insert(0, sys.argv[1])
-from tests._cop_cases import *
+from tests._cop_cases import RATE, cop_xy, with_nan, zebris_realistic, zebris_wide
 from empkins_macro.feature_extraction.postural_sway.cop_path import (
     CopDistanceCalculation,
     CopLengthCalculation,
@@ -17,6 +20,7 @@ from empkins_macro.feature_extraction.postural_sway.cop_path import (
 )
 from empkins_macro.feature_extraction.postural_sway.frequency import PsdFeatureExtraction
 from empkins_macro.feature_extraction.postural_sway.rsa import RotarySpectralAnalysis
+from empkins_macro.feature_extraction.postural_sway.utils import ButterworthFilter
 import empkins_macro
 
 print(empkins_macro.__file__, file=sys.stderr)
@@ -59,4 +63,19 @@ for ch in ("PSD_CW", "PSD_CCW"):
         "columns": list(f.columns),
         "index_name": f.index.name,
     }
+ref["window_prepro_xy_2_75"] = {
+    "values": L(
+        CopDistanceCalculationSlidingWindow(
+            window_size_sec=2, overlap_percent=75, prepro_algo=ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE)
+        )
+        .apply(xy, sampling_rate_hz=RATE)
+        .feature_data_["distance_sum"]
+    )
+}
+rsa_real = RotarySpectralAnalysis().run(zebris_realistic(), RATE).rsa_data_
+ref["rsa_realistic"] = {"cw": L(rsa_real.PSD_CW), "ccw": L(rsa_real.PSD_CCW)}
+freq = pd.Index(np.arange(0.0, 5.0, 0.5), name="frequency_hz")
+for name, values in {"nan": np.full(10, np.nan), "zero": np.zeros(10)}.items():
+    f = PsdFeatureExtraction().run(pd.DataFrame({"PSD": values}, index=freq)).feature_data_
+    ref[f"psd_degenerate_{name}"] = {"index": list(f.index), "values": L(f["value"])}
 json.dump(ref, open(sys.argv[2], "w"), indent=1)

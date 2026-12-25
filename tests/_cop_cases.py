@@ -36,3 +36,15 @@ def zebris_wide(n: int = 500, seed: int = 0) -> pd.DataFrame:
         ("cop", "right", "total", "y"): other["y"] * 0.5,
     }
     return pd.DataFrame(columns, index=base.index)
+
+
+def zebris_realistic(n: int = 500, seed: int = 0) -> pd.DataFrame:
+    """Zebris-like frame: float ``time`` index, named column levels and additional force columns."""
+    wide = zebris_wide(n, seed)
+    rng = np.random.default_rng(seed + 10)
+    columns = {key: column.to_numpy() for key, column in wide.items()}
+    for foot in ("both", "left", "right"):
+        columns[("force", foot, "total", "z")] = 400.0 + rng.normal(0, 5, n)
+    out = pd.DataFrame(columns, index=pd.Index(np.arange(n) / RATE, name="time"))
+    out.columns = pd.MultiIndex.from_tuples(out.columns, names=["channel", "foot", "foot_region", "axis"])
+    return out

@@ -25,7 +25,7 @@ from empkins_macro.feature_extraction.postural_sway.cop_path import (
 from empkins_macro.feature_extraction.postural_sway.frequency import PsdFeatureExtraction
 from empkins_macro.feature_extraction.postural_sway.rsa import RotarySpectralAnalysis
 from empkins_macro.feature_extraction.postural_sway.utils import ButterworthFilter
-from tests._cop_cases import RATE, cop_xy, with_nan, zebris_wide
+from tests._cop_cases import RATE, cop_xy, with_nan, zebris_realistic, zebris_wide
 
 REF = json.loads((Path(__file__).parent / "data" / "cop_main_reference.json").read_text())
 
@@ -149,20 +149,57 @@ def test_sliding_window_drop_incomplete_is_opt_in():
     assert get_results(kept) == {}
 
 
-def test_sliding_window_prepro_algo_is_applied_and_cloned():
+def test_legacy_sliding_window_prepro_algo_has_no_effect_like_main():
+    """Known bug of main, kept for parity: the filter result is discarded (to be fixed in a separate PR)."""
     prepro = ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE)
-    distance = CopSamplewiseDistanceCalculation()
-    algo = CopDistanceCalculationSlidingWindow(
-        window_size_sec=2, overlap_percent=75, prepro_algo=prepro, distance_algo=distance
-    )
+    algo = CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75, prepro_algo=prepro)
     out = algo.apply(cop_xy(), sampling_rate_hz=RATE).output_
-    plain = CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75).apply(
-        cop_xy(), sampling_rate_hz=RATE
-    )
-    assert (out["distance_sum"] < plain.output_["distance_sum"]).all()
+    np.testing.assert_allclose(out["distance_sum"], _arr(REF["window_prepro_xy_2_75"]["values"]), rtol=1e-12)
+    np.testing.assert_allclose(out["distance_sum"], _arr(REF["window_xy_2_75"]["values"]), rtol=1e-12)
     assert get_results(prepro) == {}
-    assert get_results(distance) == {}
-    assert algo.get_params()["distance_algo"] is distance
+    assert algo.get_params()["prepro_algo"] is prepro
+
+
+def test_path_length_prepro_algo_is_applied_with_apply_sampling_rate_after_dropna():
+    prepro = ButterworthFilter(N=2, Wn=2.0, btype="low", fs=999.0)  # fs must be overridden by sampling_rate_hz
+    data = with_nan(cop_xy())
+    out = CopPathLengthCalculation(prepro_algo=prepro).apply(data, sampling_rate_hz=RATE).output_
+    expected = CopPathLengthCalculation().apply(
+        ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE).apply(data.dropna()).output_
+    )
+    pd.testing.assert_frame_equal(out, expected.output_)
+    assert out.iloc[0, 0] < CopPathLengthCalculation().apply(data).output_.iloc[0, 0]
+    assert get_results(prepro) == {}
+
+
+@pytest.mark.parametrize("overlap", [0.5, 1])
+def test_overlap_in_zero_one_warns_about_percent_interpretation(overlap):
+    algo = SlidingWindowComputation(algorithm=CopPathLengthCalculation(), window_size_sec=2, overlap_percent=overlap)
+    with pytest.warns(UserWarning, match="percent, not as a fraction"):
+        algo.apply(cop_xy(n=300), sampling_rate_hz=RATE)
+    # read as percent: 0.5 % of 120 samples is 0 samples, 1 % is 1 sample
+    assert algo.windows_["start"].diff().dropna().eq(120 - int(overlap / 100 * 120)).all()
+
+
+def test_overlap_zero_and_regular_values_do_not_warn(recwarn):
+    algo = SlidingWindowComputation(algorithm=CopPathLengthCalculation(), window_size_sec=2, overlap_percent=0)
+    algo.apply(cop_xy(n=300), sampling_rate_hz=RATE)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+@pytest.mark.parametrize(("n", "bounds"), [(50, [[0, 50]]), (120, [[0, 120]])])
+def test_data_not_longer_than_one_window_gives_single_window(n, bounds):
+    """Main raised (negative dimensions) here; the default now yields one, possibly shorter, window."""
+    algo = CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75)
+    out = algo.apply(cop_xy(n=n), sampling_rate_hz=RATE).output_
+    assert algo.window_algorithm_.windows_.to_numpy().tolist() == bounds
+    assert out["distance_sum"].iloc[0] == pytest.approx(
+        CopPathLengthCalculation().apply(cop_xy(n=n)).output_.iloc[0, 0]
+    )
+    with pytest.raises(ValueError, match="complete window"):
+        CopDistanceCalculationSlidingWindow(window_size_sec=2, drop_incomplete=True).apply(
+            cop_xy(n=50), sampling_rate_hz=RATE
+        )
 
 
 def test_legacy_sliding_window_does_not_modify_parameters():
@@ -215,10 +252,22 @@ def test_psd_run_matches_main(channel):
     np.testing.assert_allclose(out["value"], _arr(ref["values"]), rtol=1e-10)
 
 
-def test_psd_nan_gives_nan_features_like_main():
-    index = pd.Index([0.0, 1.0, 2.0], name="frequency_hz")
-    out = PsdFeatureExtraction().run(pd.DataFrame({"a": [np.nan] * 3}, index=index)).feature_data_
-    assert out["value"].isna().all()
+def test_psd_nan_and_zero_differ_from_main():
+    """Deliberate deviation: main returned 0.0 Hz placeholders and dropped NaN rows; all nine features are NaN now."""
+    index = pd.Index(np.arange(0.0, 5.0, 0.5), name="frequency_hz")
+    features = ["total_power", "mean_frequency", "median_frequency", "mode_frequency", "spectral_skewness"]
+    features += ["bandwidth_95", "f25", "f50", "f75"]
+    main_nan, main_zero = REF["psd_degenerate_nan"], REF["psd_degenerate_zero"]
+    assert main_nan["index"] == ["median_frequency", "mode_frequency", "bandwidth_95", "f25", "f50", "f75"]
+    assert main_nan["values"] == [0.0] * 6
+    assert main_zero["index"] == [f for f in features if f not in ("mean_frequency", "spectral_skewness")]
+    nan = PsdFeatureExtraction().run(pd.DataFrame({"PSD": np.full(10, np.nan)}, index=index)).feature_data_
+    assert list(nan.index) == features
+    assert nan["value"].isna().all()
+    zero = PsdFeatureExtraction().run(pd.DataFrame({"PSD": np.zeros(10)}, index=index)).feature_data_
+    assert list(zero.index) == features
+    assert zero.loc["total_power", "value"] == 0.0
+    assert zero.drop("total_power")["value"].isna().all()
 
 
 def test_clone_has_no_state_and_runs_do_not_leak():
@@ -272,3 +321,41 @@ def test_sliding_window_keeps_partial_window_and_clones_child():
     assert get_results(child) == {}
     assert len({id(a) for a in algo.algorithms_.values()}) == 4
     assert algo.get_params()["algorithm"] is child
+
+
+def test_realistic_zebris_frame_rsa_and_path_length():
+    real = zebris_realistic()
+    assert real.index.name == "time"
+    assert list(real.columns.names) == ["channel", "foot", "foot_region", "axis"]
+    ref = REF["rsa_realistic"]
+    out = RotarySpectralAnalysis().apply(real, sampling_rate_hz=RATE).output_
+    np.testing.assert_allclose(out["PSD_CW"], _arr(ref["cw"]), rtol=1e-10)
+    np.testing.assert_allclose(out["PSD_CCW"], _arr(ref["ccw"]), rtol=1e-10)
+    # same spectrum as on the plain wide frame: extra force columns and the index do not matter
+    np.testing.assert_allclose(out["PSD_CW"], _arr(REF["rsa_wide"]["cw"]), rtol=1e-10)
+    both = real[[("cop", "both", "total", "x"), ("cop", "both", "total", "y")]]
+    length = CopPathLengthCalculation().apply(both).output_
+    assert length.loc[("path_length_mm", "xy"), "data"] == pytest.approx(REF["length_xy"], rel=1e-12)
+    # the unselected frame holds several trajectories and must be rejected with an informative message
+    with pytest.raises(ValueError, match="unique axes named 'x', 'y' or 'norm'"):
+        CopPathLengthCalculation().apply(real)
+
+
+def test_origin_window_uses_sampling_rate_for_non_time_index():
+    # sample positions 0..10 at 10 Hz are the first second; the index values are irrelevant
+    values = np.r_[np.full(11, 2.0), np.full(20, 5.0)]
+    for index in (pd.RangeIndex(31), pd.Index(np.arange(31) * 7, name="sample")):
+        data = pd.DataFrame({"y": values}, index=index)
+        out = CopPathZeroCrossings(window=(0.0, 1.0)).apply(data, sampling_rate_hz=10.0).output_
+        assert out.iloc[0, 0] == 1  # centered on the baseline mean 2.0: one step from 0 to +3
+    # time index (float seconds) and timedelta index agree
+    for index in (pd.Index(np.arange(31) / 10.0, name="time"), pd.to_timedelta(np.arange(31) / 10.0, unit="s")):
+        data = pd.DataFrame({"y": values}, index=index)
+        assert CopPathZeroCrossings().apply(data, sampling_rate_hz=10.0).output_.iloc[0, 0] == 1
+    # without a rate numeric index values are read as seconds: a 0.1 s baseline holds only the first sample
+    data = pd.DataFrame({"y": values}, index=pd.RangeIndex(31))
+    assert CopPathZeroCrossings(window=(0.0, 0.5)).apply(data).output_.iloc[0, 0] == 1
+    # baseline 5.0 for the first second, then 2.0: after centering the remaining 20 samples are backward
+    lowered = pd.DataFrame({"y": np.r_[np.full(11, 5.0), np.full(20, 2.0)]}, index=pd.RangeIndex(31))
+    back = CopBackwardsLeaning().apply(lowered, sampling_rate_hz=10.0)
+    assert back.output_.loc[("backward", "ratio_percent"), "data"] == pytest.approx(100 * 20 / 31)
