@@ -28,6 +28,9 @@
   extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)
   # or per feature: {"euclidean_distance": {"body_part": [...], "sampling_rate": 60}}
   ```
+
+  Dicts that contain a placeholder string for `sampling_rate` must still have it replaced (or removed), otherwise the
+  conflict check raises a `ValueError`.
 - `start_end_array_indices_to_time` no longer modifies its input array and validates its input.
 
 Example (one 2 s event in a 10 s recording; before / after):
