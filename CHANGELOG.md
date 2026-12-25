@@ -16,9 +16,10 @@
 ### Changed
 
 - `extract_generic_features` and `extract_expert_features` now delegate to `MotionFeatureExtractor`. Results are
-  unchanged. They no longer modify the passed data (a `DatetimeIndex` was converted to seconds in place before) or the
-  feature dictionary (`_sanitize_multicolumn_input` replaced `param_dict[channel]` in place), and an unknown feature
-  name raises a `ValueError` instead of an `AssertionError`.
+  unchanged (bit-identical). They no longer modify the passed data (a `DatetimeIndex` was converted to seconds in
+  place before) or the feature dictionary (`_sanitize_multicolumn_input` replaced `param_dict[channel]` in place), and an
+  unknown feature name raises a `ValueError` instead of an `AssertionError`. An unknown `system` now raises a `ValueError` (before it
+  was passed on to the feature functions).
 
 ### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
 
