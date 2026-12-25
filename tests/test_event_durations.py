@@ -94,7 +94,7 @@ def test_invalid_sampling_rate_raises(fs):
     ],
 )
 def test_invalid_intervals_raise(bounds):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"start_end|Intervals"):
         start_end_array_indices_to_time(_data(10, 5), bounds, 10)
 
 
@@ -162,7 +162,7 @@ def test_static_one_sample_event_and_multi_part_intersection(fs):
     data = pd.DataFrame(np.zeros((n, 6)), columns=cols, index=pd.Index(np.arange(n) / fs, name="t"))
     regions = {
         "a": pd.DataFrame({"start": [2, 10], "end": [8, 11]}),  # [2, 8) and the single sample 10
-        "b": pd.DataFrame({"start": [5, 10], "end": [20, 11]}),  # [5, 20) and the single sample 10
+        "b": pd.DataFrame({"start": [5, 10], "end": [8, 11]}),  # [5, 8) and the single sample 10
     }
 
     def fake(data_slice, **_):
@@ -182,3 +182,23 @@ def test_static_periods_does_not_modify_find_static_moments_result():
     with patch.object(module, "find_static_moments", return_value=regions):
         _static_periods_per_body_part(data, "calc", ["a"], "vel", 10.0, KWARGS["window_sec"], 0.5, 0.0001)
     pd.testing.assert_frame_equal(regions, original)
+
+
+def test_index_sampling_rate_mismatch_warns():
+    data = _data(30, 60)  # 30 Hz index
+    events = pd.DataFrame({"start": [0.1], "end": [0.5]})
+    with pytest.warns(UserWarning, match=r"30 Hz.*60 Hz|60 Hz"):
+        compute_params_from_start_end_time_array(events, data, 60)
+
+
+def test_matching_or_sample_number_index_does_not_warn(recwarn):
+    events = pd.DataFrame({"start": [0.1], "end": [0.5]})
+    compute_params_from_start_end_time_array(events, _data(30, 60), 30)
+    compute_params_from_start_end_time_array(events, pd.DataFrame({"x": np.zeros(60)}), 30)  # RangeIndex
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def test_index_mismatch_warns_for_datetime_index():
+    data = pd.DataFrame({"x": np.zeros(20)}, index=pd.date_range("2024-01-01", periods=20, freq="100ms"))
+    with pytest.warns(UserWarning, match="sampling_rate"):
+        compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, 60)
