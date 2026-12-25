@@ -49,7 +49,8 @@ class CopBackwardsLeaning(BaseAlgorithm):
         data : pd.DataFrame
             Exactly one sagittal COP axis.
         sampling_rate_hz : float
-            Sampling rate in Hz (finite and positive).
+            Sampling rate in Hz (finite and positive); also defines the elapsed time of the baseline ``window`` for
+            non-time indices (see :func:`centered`).
 
         Returns
         -------
@@ -57,7 +58,9 @@ class CopBackwardsLeaning(BaseAlgorithm):
             The instance with the durations in ``output_``.
         """
         self._clear_results()
-        work = centered(prepare_cop_data(data, nan_policy=self.nan_policy), self.reset_origin, self.window)
+        work = centered(
+            prepare_cop_data(data, nan_policy=self.nan_policy), self.reset_origin, self.window, sampling_rate_hz
+        )
         if work.shape[1] != 1:
             raise ValueError("Select exactly one sagittal COP axis")
         if not np.isfinite(sampling_rate_hz) or sampling_rate_hz <= 0:

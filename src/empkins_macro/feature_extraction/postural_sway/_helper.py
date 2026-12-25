@@ -10,7 +10,9 @@ NanPolicy = Literal["drop", "raise"]
 _AXES = ["x", "y", "norm"]
 
 
-def prepare_cop_data(data: pd.DataFrame, prepro_algo=None, nan_policy: str = "drop") -> pd.DataFrame:
+def prepare_cop_data(
+    data: pd.DataFrame, prepro_algo=None, nan_policy: str = "drop", sampling_rate_hz: float | None = None
+) -> pd.DataFrame:
     """Select the COP axes of one trajectory and handle missing samples.
 
     Columns whose last name level is ``x``, ``y`` or ``norm`` are kept (flat names such as ``cop_x`` are reduced to
@@ -21,7 +23,10 @@ def prepare_cop_data(data: pd.DataFrame, prepro_algo=None, nan_policy: str = "dr
     data : pd.DataFrame
         COP data of exactly one trajectory with unique ``x``/``y``/``norm`` axes.
     prepro_algo : BaseAlgorithm, optional
-        Filter that is cloned and applied after the NaN handling; its ``output_`` replaces the data.
+        Filter that is cloned and applied after the NaN handling, i.e. across the gaps left by ``"drop"``, with
+        ``sampling_rate_hz``; its ``output_`` replaces the data.
+    sampling_rate_hz : float, optional
+        Passed to ``prepro_algo``.
     nan_policy : {"drop", "raise", "keep"}
         ``"drop"`` removes rows containing NaN (legacy behavior, index of the remaining rows is retained);
         ``"raise"`` raises a ``ValueError``; ``"keep"`` (internal, used by RSA) leaves NaN untouched.
@@ -50,7 +55,11 @@ def prepare_cop_data(data: pd.DataFrame, prepro_algo=None, nan_policy: str = "dr
         work.columns.name = work.columns.name or "axis"
     work = work.loc[:, work.columns.get_level_values(-1).isin(_AXES)]
     if work.shape[1] == 0 or work.columns.get_level_values(-1).duplicated().any():
-        raise ValueError("Select one nonempty COP trajectory with unique x/y/norm axes")
+        raise ValueError(
+            "Select one COP trajectory with unique axes named 'x', 'y' or 'norm' (flat column names are reduced to "
+            "the part after the last '_', multi-index columns use their last level); got columns "
+            f"{list(work.columns)!r} after selection"
+        )
     values = work.to_numpy(dtype=float)
     if np.isinf(values).any():
         raise ValueError("COP data must not contain infinite values")
@@ -59,7 +68,7 @@ def prepare_cop_data(data: pd.DataFrame, prepro_algo=None, nan_policy: str = "dr
             raise ValueError("COP data must be finite (nan_policy='raise'); clean gaps or use nan_policy='drop'")
         work = work.dropna()
     if prepro_algo is not None:
-        work = prepro_algo.clone().apply(data=work).output_.copy()
+        work = prepro_algo.clone().apply(data=work, sampling_rate_hz=sampling_rate_hz).output_.copy()
         return prepare_cop_data(work, nan_policy=nan_policy)
     return work
 
@@ -72,15 +81,27 @@ def get_cop_axis(data: pd.DataFrame, axis: str) -> pd.Series:
     return data.iloc[:, positions[0]]
 
 
-def centered(data: pd.DataFrame, reset_origin: bool, window: tuple[float, float]) -> pd.DataFrame:
-    """Subtract the mean of the first ``window`` (elapsed seconds) from ``data`` if ``reset_origin`` is set."""
+def centered(
+    data: pd.DataFrame, reset_origin: bool, window: tuple[float, float], sampling_rate_hz: float | None = None
+) -> pd.DataFrame:
+    """Subtract the mean of the first ``window`` seconds from ``data`` if ``reset_origin`` is set.
+
+    Elapsed time is taken from a datetime/timedelta index. For any other index it is computed from the sample
+    position and ``sampling_rate_hz`` (``position / sampling_rate_hz``), independent of the index values. Only
+    without a sampling rate the numeric index values are interpreted as seconds.
+    """
     if not reset_origin:
         return data.copy()
     if len(window) != 2 or window[1] <= window[0]:
         raise ValueError("window must be an increasing pair in elapsed seconds")
-    elapsed = data.index - data.index[0]
-    if isinstance(elapsed, pd.TimedeltaIndex):
-        elapsed = elapsed.total_seconds()
+    if isinstance(data.index, pd.DatetimeIndex | pd.TimedeltaIndex):
+        elapsed = np.asarray((data.index - data.index[0]).total_seconds())
+    elif sampling_rate_hz is not None:
+        if not np.isfinite(sampling_rate_hz) or sampling_rate_hz <= 0:
+            raise ValueError("sampling_rate_hz must be finite and positive")
+        elapsed = np.arange(len(data)) / sampling_rate_hz
+    else:
+        elapsed = np.asarray(data.index - data.index[0], dtype=float)
     mask = (elapsed >= window[0]) & (elapsed <= window[1])
     if not mask.any():
         raise ValueError("Origin window contains no samples")

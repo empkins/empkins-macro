@@ -51,7 +51,8 @@ class PsdFeatureExtraction(BaseAlgorithm):
         ):
             raise ValueError("PSD requires at least two nonnegative, uniformly spaced increasing frequencies")
         if not np.isfinite(power).all():
-            # legacy behavior: a PSD derived from NaN data yields NaN features
+            # A PSD derived from NaN data has no defined features. Main returned 0.0 Hz for the quantile features and
+            # silently dropped total_power/mean_frequency/spectral_skewness (via stack()); all nine are NaN here.
             return dict.fromkeys(_FEATURES, np.nan)
         if (power < 0).any():
             raise ValueError("PSD values must be nonnegative")
@@ -99,7 +100,8 @@ class PsdFeatureExtraction(BaseAlgorithm):
         ------
         ValueError
             If the data are not a frame with unique channels, the frequency grid is not uniform, or a PSD value is
-            negative. A PSD containing NaN yields NaN features.
+            negative. A PSD containing NaN yields NaN for all nine features (main returned
+            0.0 Hz placeholders and only six rows).
         """
         self._clear_results()
         if not isinstance(data, pd.DataFrame) or data.shape[1] == 0 or not data.columns.is_unique:

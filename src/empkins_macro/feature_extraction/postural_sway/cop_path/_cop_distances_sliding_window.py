@@ -37,7 +37,8 @@ class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
     overlap_percent : float
         Window overlap in percent.
     prepro_algo : BaseFilter, optional
-        Filter cloned and applied to the data before the distances are calculated.
+        Legacy parameter without effect on the result: as on main, the filter is applied but its output is discarded
+        (known bug, deliberately kept for parity; it will be fixed separately).
     distance_algo : CopSamplewiseDistanceCalculation, optional
         Distance child (cloned for every run); defaults to ``CopSamplewiseDistanceCalculation()``.
     nan_policy : {"drop", "raise"}
@@ -102,7 +103,11 @@ class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
             The instance with the window sums in ``output_``.
         """
         self._clear_results()
-        work = prepare_cop_data(cop_data, self.prepro_algo, nan_policy=self.nan_policy)
+        if self.prepro_algo is not None:
+            # TODO(known bug, kept for parity with main): the filter is applied to the raw data but its result is
+            # discarded, so ``prepro_algo`` has no effect on the output. To be fixed separately (with quantification).
+            self.prepro_algo.clone().apply(data=cop_data)
+        work = prepare_cop_data(cop_data, nan_policy=self.nan_policy)
         distance = (self.distance_algo or CopSamplewiseDistanceCalculation()).clone().apply(data=work)
         window = SlidingWindowComputation(
             algorithm=_DistanceSum(),

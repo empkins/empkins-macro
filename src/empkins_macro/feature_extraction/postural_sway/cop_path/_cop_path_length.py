@@ -19,7 +19,8 @@ class CopPathLengthCalculation(BaseAlgorithm):
     Parameters
     ----------
     prepro_algo : BaseFilter, optional
-        Filter cloned and applied to the data before the distances are calculated.
+        Filter cloned and applied to the data before the distances are calculated. It runs after the NaN handling,
+        i.e. across the gaps left by ``nan_policy="drop"``, and receives the ``sampling_rate_hz`` given to ``apply``.
     distance_algo : CopSamplewiseDistanceCalculation, optional
         Distance child (cloned for every run); defaults to ``CopSamplewiseDistanceCalculation()``.
     nan_policy : {"drop", "raise"}
@@ -60,7 +61,7 @@ class CopPathLengthCalculation(BaseAlgorithm):
         data : pd.DataFrame
             One COP trajectory, see :class:`CopSamplewiseDistanceCalculation`.
         sampling_rate_hz : float, optional
-            Unused.
+            Passed to ``prepro_algo`` (otherwise its own ``fs`` is used).
 
         Returns
         -------
@@ -68,7 +69,7 @@ class CopPathLengthCalculation(BaseAlgorithm):
             The instance with the path length in ``output_``.
         """
         self._clear_results()
-        work = prepare_cop_data(data, self.prepro_algo, nan_policy=self.nan_policy)
+        work = prepare_cop_data(data, self.prepro_algo, nan_policy=self.nan_policy, sampling_rate_hz=sampling_rate_hz)
         executed = (self.distance_algo or CopSamplewiseDistanceCalculation()).clone().apply(data=work)
         total = executed.output_.sum()
         index = pd.MultiIndex.from_product(

@@ -48,7 +48,8 @@ class CopPathZeroCrossings(BaseAlgorithm):
         data : pd.DataFrame
             COP data with unique ``x``/``y``/``norm`` axes.
         sampling_rate_hz : float, optional
-            Unused.
+            Used to compute the elapsed time of the baseline ``window`` for non-time indices (see
+            :func:`centered`); without it numeric index values are read as seconds.
 
         Returns
         -------
@@ -56,7 +57,9 @@ class CopPathZeroCrossings(BaseAlgorithm):
             The instance with the counts in ``output_``.
         """
         self._clear_results()
-        work = centered(prepare_cop_data(data, nan_policy=self.nan_policy), self.reset_origin, self.window)
+        work = centered(
+            prepare_cop_data(data, nan_policy=self.nan_policy), self.reset_origin, self.window, sampling_rate_hz
+        )
         index = pd.MultiIndex.from_product(
             [["zero_crossings"], work.columns.get_level_values(-1)], names=["feature", "axis"]
         )

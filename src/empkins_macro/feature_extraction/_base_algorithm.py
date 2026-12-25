@@ -10,9 +10,14 @@ __all__ = ["BaseAlgorithm"]
 class BaseAlgorithm(Algorithm):
     """Base class for algorithms that turn a data frame into an ``output_`` data frame.
 
-    Subclasses implement :meth:`apply`, store their result in ``output_`` and return ``self``. Results of a previous
-    run are removed at the start of every run (see :meth:`_clear_results`), so a failed run never leaves stale results
-    behind. Constructor parameters are never modified.
+    Contract for subclasses:
+
+    - implement :meth:`apply`, decorate it with :func:`tpcp.make_action_safe`, call :meth:`_clear_results` first (so
+      neither stale results of an earlier run nor results of a failed run survive) and return ``self``;
+    - store the main result in ``output_``; further result attributes (name ending in ``_``) are allowed and are
+      cleared by :meth:`_clear_results` as well;
+    - never modify constructor parameters; child algorithms are given as parameters and are cloned before use;
+    - a subclass may require ``sampling_rate_hz`` (keyword-only, no default) if the result depends on time.
 
     Attributes
     ----------
