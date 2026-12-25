@@ -85,3 +85,6 @@ MANIFEST
 
 # doit
 .doit.*
+# local direnv configuration (see .envrc.example)
+.envrc
+.direnv/
