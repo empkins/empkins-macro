@@ -70,12 +70,15 @@ def _warn_if_index_mismatch(data: pd.DataFrame, sampling_rate: float) -> None:
     if len(index) < 2:
         return
     if isinstance(index, (pd.DatetimeIndex, pd.TimedeltaIndex)):
-        diffs = np.diff(np.asarray(index.asi8, dtype=float)) * 1e-9
+        secs = np.asarray((index - index[0]).total_seconds(), dtype=float)
+        diffs = np.diff(secs)
     elif pd.api.types.is_float_dtype(index.dtype):
         diffs = np.diff(index.to_numpy(dtype=float))
     else:  # integer / RangeIndex: sample numbers, no time information
         return
     spacing = float(np.median(diffs))
+    if not np.isfinite(spacing) or spacing <= 0:
+        return  # NaN in the index or no usable time information: no plausibility statement possible
     if not np.isclose(spacing, 1 / sampling_rate, rtol=0.01):
         warnings.warn(
             f"The median sample spacing of the data index ({spacing:.6g} s, i.e. {1 / spacing:.6g} Hz) does not match "
