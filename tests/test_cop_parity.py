@@ -107,7 +107,7 @@ def test_multiindex_output_form():
     length = CopPathLengthCalculation().apply(data).output_
     assert length.index.names == ["feature", "axis"]
     assert length.loc[("path_length_mm", "xy"), "data"] == pytest.approx(REF["length_multiindex"])
-    crossings = CopPathZeroCrossings().apply(data).output_
+    crossings = CopPathZeroCrossings().apply(data, sampling_rate_hz=RATE).output_
     assert list(crossings.index) == [("zero_crossings", "x"), ("zero_crossings", "y")]
 
 
@@ -341,21 +341,55 @@ def test_realistic_zebris_frame_rsa_and_path_length():
         CopPathLengthCalculation().apply(real)
 
 
-def test_origin_window_uses_sampling_rate_for_non_time_index():
-    # sample positions 0..10 at 10 Hz are the first second; the index values are irrelevant
-    values = np.r_[np.full(11, 2.0), np.full(20, 5.0)]
+def _varying_baseline(index=None):
+    """10 Hz data whose first second (11 samples) varies: baseline mean 90 / 11 = 8.18."""
+    y = np.r_[[0.0, 0.0], np.full(9, 10.0), np.full(20, 4.0)]
+    return pd.DataFrame({"y": y}, index=pd.RangeIndex(31) if index is None else index)
+
+
+def test_backwards_leaning_baseline_time_from_sampling_rate():
+    # old logic (index read as seconds): baseline = samples 0 and 1 -> mean 0 -> nothing backward (0 %)
+    # new logic: baseline = first second = 11 samples -> mean 8.18 -> 2 + 20 of 31 samples backward
     for index in (pd.RangeIndex(31), pd.Index(np.arange(31) * 7, name="sample")):
-        data = pd.DataFrame({"y": values}, index=index)
-        out = CopPathZeroCrossings(window=(0.0, 1.0)).apply(data, sampling_rate_hz=10.0).output_
-        assert out.iloc[0, 0] == 1  # centered on the baseline mean 2.0: one step from 0 to +3
-    # time index (float seconds) and timedelta index agree
+        out = CopBackwardsLeaning().apply(_varying_baseline(index), sampling_rate_hz=10.0).output_
+        assert out.loc[("backward", "ratio_percent"), "data"] == pytest.approx(100 * 22 / 31)
     for index in (pd.Index(np.arange(31) / 10.0, name="time"), pd.to_timedelta(np.arange(31) / 10.0, unit="s")):
-        data = pd.DataFrame({"y": values}, index=index)
-        assert CopPathZeroCrossings().apply(data, sampling_rate_hz=10.0).output_.iloc[0, 0] == 1
-    # without a rate numeric index values are read as seconds: a 0.1 s baseline holds only the first sample
-    data = pd.DataFrame({"y": values}, index=pd.RangeIndex(31))
-    assert CopPathZeroCrossings(window=(0.0, 0.5)).apply(data).output_.iloc[0, 0] == 1
-    # baseline 5.0 for the first second, then 2.0: after centering the remaining 20 samples are backward
-    lowered = pd.DataFrame({"y": np.r_[np.full(11, 5.0), np.full(20, 2.0)]}, index=pd.RangeIndex(31))
-    back = CopBackwardsLeaning().apply(lowered, sampling_rate_hz=10.0)
-    assert back.output_.loc[("backward", "ratio_percent"), "data"] == pytest.approx(100 * 20 / 31)
+        out = CopBackwardsLeaning().apply(_varying_baseline(index), sampling_rate_hz=10.0).output_
+        assert out.loc[("backward", "ratio_percent"), "data"] == pytest.approx(100 * 22 / 31)
+
+
+def test_zero_crossings_baseline_time_from_sampling_rate():
+    # new logic: centered on 8.18 -> [-8.18]*2, [+1.82]*9, [-4.18]*20 -> 2 crossings; old logic (baseline = mean of
+    # samples 0 and 1 = 0) counts the crossings of the raw data around 0
+    for index in (pd.RangeIndex(31), pd.Index(np.arange(31) / 10.0, name="time")):
+        out = CopPathZeroCrossings().apply(_varying_baseline(index), sampling_rate_hz=10.0).output_
+        assert out.iloc[0, 0] == 2
+    raw = CopPathZeroCrossings(reset_origin=False).apply(_varying_baseline()).output_.iloc[0, 0]
+    assert raw != 2
+
+
+def test_integer_index_without_sampling_rate_warns():
+    data = _varying_baseline()
+    with pytest.warns(UserWarning, match="Integer index interpreted as seconds"):
+        CopPathZeroCrossings().apply(data)
+    # no warning with a rate, a float time index, or without origin reset
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        CopPathZeroCrossings().apply(data, sampling_rate_hz=10.0)
+        CopPathZeroCrossings().apply(_varying_baseline(pd.Index(np.arange(31) / 10.0)))
+        CopPathZeroCrossings(reset_origin=False).apply(data)
+
+
+def test_overlap_warning_points_to_caller():
+    algo = SlidingWindowComputation(algorithm=CopPathLengthCalculation(), window_size_sec=2, overlap_percent=0.5)
+    with pytest.warns(UserWarning) as record:
+        algo.apply(cop_xy(n=300), sampling_rate_hz=RATE)
+    assert record[0].filename == __file__
+
+
+def test_integer_index_warning_points_to_caller():
+    with pytest.warns(UserWarning, match="Integer index") as record:
+        CopPathZeroCrossings().apply(_varying_baseline())
+    assert record[0].filename == __file__
