@@ -13,6 +13,30 @@ from empkins_macro.utils._types import str_t
 def _sanitize_multicolumn_input(
     data: pd.DataFrame, data_format: str, param_dict: dict[str, str_t], system: str
 ) -> dict[tuple, tuple]:
+    """Validate ``param_dict`` against ``data`` and resolve it to column selectors.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion data with a column MultiIndex.
+    data_format : str
+        Data format that must be present in the columns.
+    param_dict : dict
+        Maps channels to body parts, body-part groups or lists of them.
+    system : str
+        Motion capture system, used to resolve body-part groups.
+
+    Returns
+    -------
+    dict
+        Maps ``(group label, channel)`` to ``(body parts, channel, slice(None))`` in the order of ``param_dict``.
+
+    Raises
+    ------
+    biopsykit.utils.exceptions.ValidationError
+        (a ``ValueError``) If the data format, a channel or a body part is missing in ``data``.
+
+    """
     _assert_has_columns_any_level(data, [[data_format]])
     _assert_has_columns_any_level(data, [list(param_dict)])
 
@@ -38,6 +62,27 @@ def _sanitize_output(
     new_index_order: Sequence[str] | None = None,
     metric_name: str | None = None,
 ) -> pd.DataFrame:
+    """Combine group results into a feature frame with the single value column ``data``.
+
+    Parameters
+    ----------
+    data_dict : dict
+        Maps ``(group label, channel)`` to a :class:`~pandas.Series` indexed by axis.
+    type_name : str
+        Value of the index level ``type``.
+    index_names : sequence of str
+        Names of the index levels, in the order of construction.
+    new_index_order : sequence of str, optional
+        Level order of the returned index. ``None`` keeps the construction order.
+    metric_name : str, optional
+        Value of the index level ``metric``. Defaults to ``type_name``.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Feature frame with the column ``data``.
+
+    """
     if metric_name is None:
         metric_name = type_name
 
@@ -57,9 +102,46 @@ def _apply_func_per_group(
     func_name: Callable,
     param_dict: dict[str, Any],
     system: MOTION_CAPTURE_SYSTEM,
+    *,
+    selection_cache: dict[tuple, dict[tuple, tuple]] | None = None,
     **kwargs,
 ) -> dict[tuple, pd.Series]:
-    col_idx_groups = _sanitize_multicolumn_input(data, data_format, param_dict, system)
+    """Apply ``func_name`` to every configured body-part group and average over the body parts of the group.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion data with the column levels ``data_format``, ``body_part``, ``channel`` and ``axis``.
+    data_format : str
+        Data format to select.
+    func_name : callable
+        Calculator that maps the data of one body part and channel to a :class:`~pandas.Series` indexed by axis.
+    param_dict : dict
+        Maps channels to body parts or body-part groups, see :func:`_sanitize_multicolumn_input`.
+    system : str
+        Motion capture system, used to resolve body-part groups.
+    selection_cache : dict, optional
+        If given, the validated column selection is stored in and read from this dictionary, so that several features
+        computed on the same ``data`` with the same ``data_format``, ``param_dict`` and ``system`` validate and resolve
+        the selection only once. Only share one cache between calls that use the same ``data``. Neither the order of
+        the groups nor the computed values depend on the cache.
+    **kwargs
+        Passed on to ``func_name``.
+
+    Returns
+    -------
+    dict
+        Maps ``(group label, channel)`` to the :class:`~pandas.Series` of group-averaged values. Groups whose
+        computation raises a ``ValueError`` (e.g. empty slices) are reported on ``stderr`` and skipped.
+
+    """
+    if selection_cache is None:
+        col_idx_groups = _sanitize_multicolumn_input(data, data_format, param_dict, system)
+    else:
+        cache_key = (data_format, repr(param_dict), system)
+        if cache_key not in selection_cache:
+            selection_cache[cache_key] = _sanitize_multicolumn_input(data, data_format, param_dict, system)
+        col_idx_groups = selection_cache[cache_key]
     data = data.loc[:, data_format]
 
     return_dict = {}
