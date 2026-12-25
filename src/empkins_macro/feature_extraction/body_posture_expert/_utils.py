@@ -22,6 +22,17 @@ def compute_params_from_start_end_time_array(
     start_end: pd.DataFrame, data: pd.DataFrame, sampling_rate: float = 60
 ) -> pd.Series:
     data_len = len(data) / sampling_rate
+    if len(start_end) == 0:
+        # no period detected at all: explicit values with the same output form
+        return pd.Series(
+            {
+                "count_per_min": 0.0,
+                "ratio_percent": 0.0,
+                "max_duration_sec": np.nan,
+                "mean_duration_sec": np.nan,
+                "std_duration_sec": np.nan,
+            }
+        )
     start_end_duration = start_end.diff(axis=1)["end"]
 
     dict_out = {

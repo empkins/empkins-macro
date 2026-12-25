@@ -24,6 +24,12 @@ Notebook tools are separate: `uv sync --group notebooks`, followed by
 
 To add a dependency, use `uv add <package>`; after metadata changes run `uv lock`.
 
+## Result correction (see [CHANGELOG](CHANGELOG.md))
+
+`static_periods`, `below_threshold` and `euclidean_distance` no longer report "100 % of the recording" when nothing is
+detected (BioPsyKit < 0.15 bug); they return `count_per_min = 0`, `ratio_percent = 0` and NaN durations. Recompute
+features that were created with older versions.
+
 ## Dependencies
 
 `pyproject.toml` and `uv.lock` only reference remote sources (PyPI / git): BioPsyKit (`>=0.15,<1`) from PyPI and
