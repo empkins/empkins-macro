@@ -15,6 +15,7 @@ from tpcp import make_action_safe
 from typing_extensions import Self
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
 from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw
+from empkins_macro.feature_extraction._time_index import warn_if_rate_mismatch
 
 
 class StrideDetection(_AlgorithmWithResults):
@@ -97,8 +98,8 @@ class StrideDetection(_AlgorithmWithResults):
         data : pd.DataFrame
             Xsens data with the columns ``mvnx_segment`` (segments ``LeftFoot``, ``RightFoot``, ``Pelvis``;
             channels ``pos``, ``vel``, ``ori``) and ``mvnx_joint`` (knee and elbow angles). The index must be strictly
-            increasing, uniformly spaced seconds matching ``sampling_rate_hz`` (or a ``DatetimeIndex``). The data are
-            not modified.
+            increasing time in seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
+            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not modified.
         sampling_rate_hz : float
             Sampling rate of ``data`` in Hz.
 
@@ -142,7 +143,7 @@ class StrideDetection(_AlgorithmWithResults):
         """
         try:
             self.detect(data, sampling_rate_hz=sampling_rate_hz)
-            return self.calc_spatio_temporal_features(sampling_rate=sampling_rate_hz)
+            return self.calc_spatio_temporal_features(sampling_rate_hz=sampling_rate_hz)
         except Exception:
             self._clear_results()
             raise
@@ -163,12 +164,12 @@ class StrideDetection(_AlgorithmWithResults):
         return self.data_["mvnx_segment"]
 
     @make_action_safe
-    def calc_spatio_temporal_features(self, sampling_rate: float | None = None) -> Self:
+    def calc_spatio_temporal_features(self, sampling_rate_hz: float | None = None) -> Self:
         """Calculate the spatio-temporal gait parameters of the strides found by :meth:`detect`.
 
         Parameters
         ----------
-        sampling_rate : float, optional
+        sampling_rate_hz : float, optional
             Sampling rate in Hz used to convert the stride event times (seconds) into samples. Defaults to the rate
             passed to :meth:`detect`.
 
@@ -180,15 +181,15 @@ class StrideDetection(_AlgorithmWithResults):
         Raises
         ------
         ValueError
-            If :meth:`detect` has not been called or ``sampling_rate`` is invalid.
+            If :meth:`detect` has not been called or ``sampling_rate_hz`` is invalid.
         """
         if hasattr(self, "features_"):
             del self.features_
         if not hasattr(self, "stride_events_"):
             raise ValueError("Call detect before calculating gait features")
-        sampling_rate = self.sampling_rate_hz_ if sampling_rate is None else sampling_rate
+        sampling_rate = self.sampling_rate_hz_ if sampling_rate_hz is None else sampling_rate_hz
         if not np.isfinite(sampling_rate) or sampling_rate <= 0:
-            raise ValueError("sampling_rate must be finite and positive")
+            raise ValueError("sampling_rate_hz must be finite and positive")
         try:
             self.features_ = self._spatio_temporal_features(sampling_rate)
         except Exception:
@@ -214,9 +215,9 @@ class StrideDetection(_AlgorithmWithResults):
             work.index = pd.Index((work.index - work.index[0]).total_seconds(), name="t")
         if work.empty or not work.index.is_monotonic_increasing or not work.index.is_unique:
             raise ValueError("Gait input must contain samples with a strictly increasing time index")
-        times = work.index.to_numpy(dtype=float)
-        if not np.isfinite(times).all() or not np.allclose(np.diff(times), 1 / sampling_rate_hz, rtol=1e-4, atol=1e-8):
-            raise ValueError("Gait time index must be uniformly spaced seconds matching sampling_rate_hz")
+        if not np.isfinite(work.index.to_numpy(dtype=float)).all():
+            raise ValueError("Gait time index must be finite seconds")
+        warn_if_rate_mismatch(work, sampling_rate_hz)
         self.sampling_rate_hz_ = sampling_rate_hz
         self.data_ = work
 
@@ -577,12 +578,25 @@ def _clean_stride_events(segment_data: pd.DataFrame, stride_events: pd.DataFrame
 def _seconds_to_samples(events: pd.DataFrame, sampling_rate: float) -> pd.DataFrame:
     """Convert event times (seconds) to sample positions.
 
-    gaitmap requires integer sample differences. Times that are integer samples up to floating point noise (e.g. from
-    a ``DatetimeIndex`` with nanosecond resolution) are snapped to the sample; other values are left untouched.
+    gaitmap requires integer sample positions. Times that are integer samples up to floating point noise (e.g. from a
+    ``DatetimeIndex`` with nanosecond resolution) are snapped to the sample.
+
+    Raises
+    ------
+    ValueError
+        If an event time is not an integer multiple of the sample period, e.g. for jittered or rounded timestamps.
+        The strides can still be detected, but their spatial parameters cannot be calculated by gaitmap.
     """
     samples = events[["start", "end", "tc", "ic", "min_vel", "pre_ic"]] * sampling_rate
     rounded = samples.round()
-    return samples.where(~np.isclose(samples, rounded, rtol=0, atol=1e-6) | samples.isna(), rounded)
+    close = np.isclose(samples, rounded, rtol=0, atol=1e-6) | samples.isna()
+    if not close.to_numpy().all():
+        raise ValueError(
+            "Stride event times are not integer multiples of the sample period 1/sampling_rate_hz (jittered or "
+            "rounded timestamps, or a wrong sampling_rate_hz); gaitmap needs integer sample positions to calculate "
+            "the gait parameters"
+        )
+    return samples.where(~close, rounded)
 
 
 def _find_matching_stride_events(stride_events: pd.DataFrame) -> pd.DataFrame:

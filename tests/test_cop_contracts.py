@@ -6,12 +6,12 @@ from tpcp import get_results
 from empkins_macro.feature_extraction.postural_sway import SlidingWindowComputation
 from empkins_macro.feature_extraction.postural_sway._helper import prepare_cop_data
 from empkins_macro.feature_extraction.postural_sway.cop_path import (
-    CopSamplewiseDistanceCalculation,
-    CopPathLengthCalculation,
-    CopPathZeroCrossings,
     CopBackwardsLeaning,
     CopDistanceCalculation,
     CopLengthCalculation,
+    CopPathLengthCalculation,
+    CopPathZeroCrossings,
+    CopSamplewiseDistanceCalculation,
 )
 from empkins_macro.feature_extraction.postural_sway.frequency import PsdFeatureExtraction
 from empkins_macro.feature_extraction.postural_sway.rsa import RotarySpectralAnalysis

@@ -14,6 +14,7 @@ from tpcp import make_action_safe
 from typing_extensions import Self
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
 from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw
+from empkins_macro.feature_extraction._time_index import warn_if_rate_mismatch
 
 
 class TUG(_AlgorithmWithResults):
@@ -83,8 +84,8 @@ class TUG(_AlgorithmWithResults):
         data : pd.DataFrame
             Xsens data with ``mvnx_segment`` columns for ``T8``, ``Head``, ``LeftUpperLeg``, ``RightUpperLeg``,
             ``LeftFoot`` and ``RightFoot`` (channels ``pos``, ``vel``, ``ori``). The index must be strictly
-            increasing, uniformly spaced seconds matching ``sampling_rate_hz`` (or a ``DatetimeIndex``). The data are
-            not modified.
+            increasing time in seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
+            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not modified.
         sampling_rate_hz : float
             Sampling rate of ``data`` in Hz.
 
@@ -128,9 +129,9 @@ class TUG(_AlgorithmWithResults):
             work.index = pd.Index((work.index - work.index[0]).total_seconds(), name="t")
         if work.empty or not work.index.is_unique or not work.index.is_monotonic_increasing:
             raise ValueError("TUG input requires a strictly increasing time index")
-        times = work.index.to_numpy(dtype=float)
-        if not np.isfinite(times).all() or not np.allclose(np.diff(times), 1 / sampling_rate_hz, rtol=1e-4, atol=1e-8):
-            raise ValueError("TUG time index must be uniformly spaced seconds matching sampling_rate_hz")
+        if not np.isfinite(work.index.to_numpy(dtype=float)).all():
+            raise ValueError("TUG time index must be finite seconds")
+        warn_if_rate_mismatch(work, sampling_rate_hz)
         self.sampling_rate_hz_ = sampling_rate_hz
         self.data_ = work
 

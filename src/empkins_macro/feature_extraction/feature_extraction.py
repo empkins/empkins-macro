@@ -123,7 +123,7 @@ def extract_spatio_temporal_features(
     data: pd.DataFrame,
     feature_dict: dict[str, dict[str, Any] | Sequence[dict[str, Any]]] | None = None,
     *,
-    sampling_rate_hz: float = 60,
+    sampling_rate_hz: float,
 ) -> tuple[pd.DataFrame, "StrideDetection"]:
     """Extract aggregated spatio-temporal gait features.
 
@@ -138,9 +138,9 @@ def extract_spatio_temporal_features(
     feature_dict : dict, optional
         Generic feature name -> parameter dict (or list of parameter dicts) applied to the gait parameters. Defaults
         to the mean of all gait parameters.
-    sampling_rate_hz : float, optional
-        Sampling rate of ``data`` in Hz. The default (60 Hz) is the rate that was hard-coded before; the time index of
-        ``data`` must match it.
+    sampling_rate_hz : float
+        Sampling rate of ``data`` in Hz (required, no default). A ``UserWarning`` is issued if the sample
+        spacing of the time index (median and mean) deviates by more than 1 % from it.
 
     Returns
     -------
@@ -183,7 +183,7 @@ def extract_spatio_temporal_features(
     return result_data, sd
 
 
-def extract_tug_features(data: pd.DataFrame, *, sampling_rate_hz: float = 60) -> pd.DataFrame:
+def extract_tug_features(data: pd.DataFrame, *, sampling_rate_hz: float) -> pd.DataFrame:
     """Extract Timed-Up-and-Go features.
 
     Thin wrapper around :class:`~empkins_macro.feature_extraction.tug.TUG`.
@@ -192,9 +192,9 @@ def extract_tug_features(data: pd.DataFrame, *, sampling_rate_hz: float = 60) ->
     ----------
     data : :class:`~pandas.DataFrame`
         Xsens data (see :class:`~empkins_macro.feature_extraction.tug.TUG`). It is not modified.
-    sampling_rate_hz : float, optional
-        Sampling rate of ``data`` in Hz. The default (60 Hz) is the rate that was implicitly assumed before; the time
-        index of ``data`` must match it.
+    sampling_rate_hz : float
+        Sampling rate of ``data`` in Hz (required, no default). A ``UserWarning`` is issued if the sample
+        spacing of the time index (median and mean) deviates by more than 1 % from it.
 
     Returns
     -------

@@ -100,7 +100,7 @@ def test_main_crashes_are_now_results_or_clear_errors():
         TUG().extract(synthetic_motion(walking=False), sampling_rate_hz=60)
 
 
-def test_float_noise_in_event_samples_is_snapped_but_real_fractions_are_kept():
+def test_float_noise_in_event_samples_is_snapped_but_real_fractions_are_rejected():
     from empkins_macro.feature_extraction.spatio_temporal._gait import _seconds_to_samples
 
     events = pd.DataFrame(
@@ -118,5 +118,5 @@ def test_float_noise_in_event_samples_is_snapped_but_real_fractions_are_kept():
     snapped = _seconds_to_samples(noisy, 60)
     np.testing.assert_array_equal(snapped["start"], [60.0, 120.0])
     assert np.isnan(snapped["ic"].iloc[1])
-    fractional = _seconds_to_samples(events.assign(tc=[1.001, 2.5]), 60)
-    assert fractional["tc"].iloc[0] == pytest.approx(60.06)
+    with pytest.raises(ValueError, match="integer multiples"):
+        _seconds_to_samples(events.assign(tc=[1.001, 2.5]), 60)

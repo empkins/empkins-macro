@@ -12,16 +12,16 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, sys.argv[1])
-from tests._cop_cases import RATE, cop_xy, with_nan, zebris_realistic, zebris_wide
+import empkins_macro
 from empkins_macro.feature_extraction.postural_sway.cop_path import (
     CopDistanceCalculation,
-    CopLengthCalculation,
     CopDistanceCalculationSlidingWindow,
+    CopLengthCalculation,
 )
 from empkins_macro.feature_extraction.postural_sway.frequency import PsdFeatureExtraction
 from empkins_macro.feature_extraction.postural_sway.rsa import RotarySpectralAnalysis
 from empkins_macro.feature_extraction.postural_sway.utils import ButterworthFilter
-import empkins_macro
+from tests._cop_cases import RATE, cop_xy, with_nan, zebris_realistic, zebris_wide
 
 print(empkins_macro.__file__, file=sys.stderr)
 ref = {"source": "empkins-macro main 271fbd5", "rate": RATE}

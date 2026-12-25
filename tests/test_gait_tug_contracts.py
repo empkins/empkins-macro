@@ -1,5 +1,7 @@
 """tpcp contract and edge cases of the gait (``StrideDetection``) and ``TUG`` actions."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -65,9 +67,9 @@ def test_gait_detect_and_calc_are_separate_actions():
     detected.calc_spatio_temporal_features()
     direct = StrideDetection().extract(data, sampling_rate_hz=100)
     pd.testing.assert_frame_equal(detected.features_, direct.features_)
-    assert detected.calc_spatio_temporal_features(sampling_rate=100) is detected
+    assert detected.calc_spatio_temporal_features(sampling_rate_hz=100) is detected
     with pytest.raises(ValueError, match="sampling_rate"):
-        detected.calc_spatio_temporal_features(sampling_rate=-1)
+        detected.calc_spatio_temporal_features(sampling_rate_hz=-1)
     assert not hasattr(detected, "features_")
 
 
@@ -102,8 +104,6 @@ def test_invalid_inputs_are_rejected(make):
     for rate in (0, -1, np.nan, np.inf):
         with pytest.raises(ValueError, match="sampling_rate_hz"):
             algo.extract(data, sampling_rate_hz=rate)
-    with pytest.raises(ValueError, match="matching sampling_rate_hz"):
-        algo.extract(data, sampling_rate_hz=100)
     with pytest.raises(ValueError, match="strictly increasing"):
         algo.extract(data.iloc[::-1], sampling_rate_hz=60)
     assert get_results(algo) == {}
@@ -285,21 +285,19 @@ def test_high_level_empty_gait_schema():
 
 def test_high_level_gait_aggregates_stride_features_and_validates_names():
     data = synthetic_motion()
-    features, executed = extract_spatio_temporal_features(data)
+    features, executed = extract_spatio_temporal_features(data, sampling_rate_hz=60)
     expected = executed.features_.mean()
     aggregated = features["data"].droplevel(["feature_type", "type", "metric"])
     assert len(aggregated) == 16  # all entries of param_dict_gait_all
     for (body_part, channel, axis), value in aggregated.items():
         assert expected.loc[("gait_features", body_part, channel, axis)] == pytest.approx(value, rel=1e-12)
     with pytest.raises(ValueError, match="Unknown feature"):
-        extract_spatio_temporal_features(data, {"no_such_feature": {}})
-    with pytest.raises(ValueError, match="matching sampling_rate_hz"):
-        extract_spatio_temporal_features(data, sampling_rate_hz=100)
+        extract_spatio_temporal_features(data, {"no_such_feature": {}}, sampling_rate_hz=60)
 
 
 def test_high_level_tug():
     data = synthetic_motion()
-    features = extract_tug_features(data)
+    features = extract_tug_features(data, sampling_rate_hz=60)
     direct = TUG().extract(data, sampling_rate_hz=60).features_
     pd.testing.assert_frame_equal(features, direct)
     assert features.index.name == "features"
@@ -311,3 +309,52 @@ def test_torso_bounce_is_importable_and_returns_mean_vertical_velocity():
     assert out.index.names == ["body_part", "channel", "type", "metric", "axis"]
     assert out["data"].iloc[0] == pytest.approx(0.25)
     assert out.index[0][:4] == ("T8", "vel", "torso_bounce", "torso_bounce")
+
+
+def test_sampling_rate_is_required_in_the_high_level_functions():
+    data = synthetic_motion()
+    with pytest.raises(TypeError, match="sampling_rate_hz"):
+        extract_spatio_temporal_features(data)
+    with pytest.raises(TypeError, match="sampling_rate_hz"):
+        extract_tug_features(data)
+
+
+@pytest.mark.parametrize("make", ALGORITHMS)
+def test_median_spacing_mismatch_warns_but_runs(make):
+    data = synthetic_motion()
+    with pytest.warns(UserWarning, match="sample spacing"):
+        make().detect(data, sampling_rate_hz=100) if make is StrideDetection else make().extract(
+            data, sampling_rate_hz=100
+        )
+
+
+def _rounded_ms(data):
+    """Timestamps rounded to milliseconds: 60 Hz becomes a mix of 16 and 17 ms steps."""
+    rounded = data.copy()
+    rounded.index = pd.Index(np.round(data.index.to_numpy() * 1000) / 1000, name="t")
+    return rounded
+
+
+def test_rounded_millisecond_timestamps_do_not_warn(recwarn):
+    data = _rounded_ms(synthetic_motion())
+    diffs = np.unique(np.round(np.diff(data.index.to_numpy()) * 1000))
+    assert set(diffs) == {16.0, 17.0}
+    StrideDetection().detect(data, sampling_rate_hz=60)
+    TUG().extract(data, sampling_rate_hz=60)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def test_jittered_timestamps_cannot_get_gait_parameters_with_a_clear_error():
+    data = synthetic_motion()
+    jitter = 0.0007 * ((np.arange(len(data)) * 7) % 5 - 2)  # deterministic, +-1.4 ms, index stays increasing
+    data.index = pd.Index(data.index.to_numpy() + jitter, name="t")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # jitter must not warn
+        algo = StrideDetection().detect(data, sampling_rate_hz=60)
+    assert not algo.stride_events_["left"].empty
+    with pytest.raises(ValueError, match="integer multiples of the sample period"):
+        algo.calc_spatio_temporal_features()
+    assert not hasattr(algo, "features_")
+    assert get_results(StrideDetection()) == {}
+    with pytest.raises(ValueError, match="integer multiples"):
+        StrideDetection().extract(data, sampling_rate_hz=60)

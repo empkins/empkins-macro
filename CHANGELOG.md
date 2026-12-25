@@ -32,17 +32,22 @@ that private base).
 
 - `StrideDetection(turning_threshold_deg=5.0, max_stride_time_sec=2.0, event_distance_m=0.4,
   event_prominence_m=0.2, quaternion_order="xyzw")` with actions `detect(data, *, sampling_rate_hz)`,
-  `calc_spatio_temporal_features(sampling_rate=None)` (default: rate of `detect`) and `extract(data, *,
+  `calc_spatio_temporal_features(sampling_rate_hz=None)` (default: rate of `detect`; the old parameter `sampling_rate` was renamed) and `extract(data, *,
   sampling_rate_hz)` (both). Results: `data_`, `sampling_rate_hz_`, `stride_events_`, `walking_bouts_`, `features_`.
 - `TUG(movement_threshold=0.05, smoothing_window_samples=20, stride_threshold_m=0.4, quaternion_order="xyzw")` with
   `extract(data, *, sampling_rate_hz)` and `extract_tug_features()`. Results: `data_`, `sampling_rate_hz_`, `start_`,
   `end_`, `features_`. `TUG` is exported from `empkins_macro.feature_extraction.tug`.
-- `extract_spatio_temporal_features(data, feature_dict=None, *, sampling_rate_hz=60)` and
-  `extract_tug_features(data, *, sampling_rate_hz=60)`: the default 60 Hz is the rate that was hard-coded before.
-  An unknown feature name raises a `ValueError` instead of an `AssertionError`.
-- Input is validated: DataFrame, finite positive rate, strictly increasing time index that is uniformly spaced seconds
-  matching `sampling_rate_hz` (rtol 1e-4; a `DatetimeIndex` is converted to seconds since the first sample), valid
-  thresholds. This is **stricter than main**, which accepted any index. Input data are never modified.
+- **Breaking:** `extract_spatio_temporal_features(data, feature_dict=None, *, sampling_rate_hz)` and
+  `extract_tug_features(data, *, sampling_rate_hz)` require the sampling rate (keyword-only, no default; omitting it
+  raises a `TypeError`). Main assumed 60 Hz silently (and `extract_spatio_temporal_features` crashed anyway). An
+  unknown feature name raises a `ValueError` instead of an `AssertionError`.
+- Input is validated: DataFrame, finite positive rate, strictly increasing and finite time index (a `DatetimeIndex` is
+  converted to seconds since the first sample), valid thresholds. The time index is **not** required to be uniform:
+  a `UserWarning` is issued only if the sample spacing deviates by more than 1 % from `1 / sampling_rate_hz`
+  (median, as for the expert features, **and** mean spacing, so that timestamps rounded to milliseconds, e.g. 16/17 ms
+  at 60 Hz, do not warn). Input data are never modified. Jittered or rounded timestamps run through `detect` and TUG;
+  `calc_spatio_temporal_features` raises a clear `ValueError` if the stride event times are not integer multiples of
+  the sample period, because gaitmap needs integer sample positions there.
 - Orientation columns named `x`, `y`, `z`, `w` are selected by name; unnamed columns (`q0` ... `q3` of the MVNX reader)
   are read positionally as `xyzw` (as before) or as `wxyz` with `quaternion_order="wxyz"`.
 - The `print` of the stride count was removed.
@@ -55,7 +60,8 @@ Migration:
 | `sd._min_vel_event_list`, `sd._sequence_list` | `sd.stride_events_`, `sd.walking_bouts_` |
 | `sd.data` | `sd.data_` |
 | `t = TUG(data); t.extract_tug_features(); t.features, t.start, t.end` | `t = TUG().extract(data, sampling_rate_hz=60); t.features_, t.start_, t.end_` |
-| `extract_spatio_temporal_features(data)` / `extract_tug_features(data)` | unchanged calls; optional `sampling_rate_hz=` (default 60) |
+| `sd.calc_spatio_temporal_features(sampling_rate=60)` | `sd.calc_spatio_temporal_features(sampling_rate_hz=60)` |
+| `extract_spatio_temporal_features(data)` / `extract_tug_features(data)` | `extract_spatio_temporal_features(data, sampling_rate_hz=60)` / `extract_tug_features(data, sampling_rate_hz=60)` (required) |
 
 Result changes (verified against main 271fbd5 on synthetic, deterministic data with
 `tests/data/generate_gait_tug_main_reference.py`; main does not run on pandas 2, see below):
@@ -74,7 +80,7 @@ Result changes (verified against main 271fbd5 on synthetic, deterministic data w
 - TUG without movement: main raised a numpy `argmax` error; now `ValueError: No TUG movement interval detected`. Missing
   standing transition or fewer than two step peaks raise a clear `ValueError` (main: `IndexError`).
 - Event times that are integer samples up to floating point noise (< 1e-6 samples, e.g. nanosecond timestamps) are
-  snapped before they are passed to gaitmap (otherwise its `Int64` cast fails); other values are unchanged.
+  snapped before they are passed to gaitmap (otherwise its `Int64` cast fails); other non-integer values raise a clear `ValueError` (main: obscure cast error).
 
 Fixed:
 
