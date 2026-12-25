@@ -21,6 +21,71 @@
   and an unknown feature name raises a `ValueError` instead of an `AssertionError`. An unknown `system` now raises a
   `ValueError` (before it was passed on to the feature functions).
 
+### ⚠️ Gait and TUG: tpcp actions (breaking API)
+
+`StrideDetection` and `TUG` no longer compute in the constructor. They are tpcp algorithms: the constructor only stores
+parameters, actions return `self`, results are attributes with a trailing underscore and are removed at the start of
+every action and after a failed run (`clone()` works, constructor parameters are never modified). The sampling rate is
+an explicit argument. They derive from a private `_AlgorithmWithResults` and deliberately do **not** use the COP
+`apply`/`output_` contract; `BaseAlgorithm` is unchanged (it now inherits the result lifecycle `_clear_results` from
+that private base).
+
+- `StrideDetection(turning_threshold_deg=5.0, max_stride_time_sec=2.0, event_distance_m=0.4,
+  event_prominence_m=0.2, quaternion_order="xyzw")` with actions `detect(data, *, sampling_rate_hz)`,
+  `calc_spatio_temporal_features(sampling_rate=None)` (default: rate of `detect`) and `extract(data, *,
+  sampling_rate_hz)` (both). Results: `data_`, `sampling_rate_hz_`, `stride_events_`, `walking_bouts_`, `features_`.
+- `TUG(movement_threshold=0.05, smoothing_window_samples=20, stride_threshold_m=0.4, quaternion_order="xyzw")` with
+  `extract(data, *, sampling_rate_hz)` and `extract_tug_features()`. Results: `data_`, `sampling_rate_hz_`, `start_`,
+  `end_`, `features_`. `TUG` is exported from `empkins_macro.feature_extraction.tug`.
+- `extract_spatio_temporal_features(data, feature_dict=None, *, sampling_rate_hz=60)` and
+  `extract_tug_features(data, *, sampling_rate_hz=60)`: the default 60 Hz is the rate that was hard-coded before.
+  An unknown feature name raises a `ValueError` instead of an `AssertionError`.
+- Input is validated: DataFrame, finite positive rate, strictly increasing time index that is uniformly spaced seconds
+  matching `sampling_rate_hz` (rtol 1e-4; a `DatetimeIndex` is converted to seconds since the first sample), valid
+  thresholds. This is **stricter than main**, which accepted any index. Input data are never modified.
+- Orientation columns named `x`, `y`, `z`, `w` are selected by name; unnamed columns (`q0` ... `q3` of the MVNX reader)
+  are read positionally as `xyzw` (as before) or as `wxyz` with `quaternion_order="wxyz"`.
+- The `print` of the stride count was removed.
+
+Migration:
+
+| Before | Now |
+| --- | --- |
+| `sd = StrideDetection(data); sd.calc_spatio_temporal_features(sampling_rate=60); sd.features` | `sd = StrideDetection().extract(data, sampling_rate_hz=60); sd.features_` |
+| `sd._min_vel_event_list`, `sd._sequence_list` | `sd.stride_events_`, `sd.walking_bouts_` |
+| `sd.data` | `sd.data_` |
+| `t = TUG(data); t.extract_tug_features(); t.features, t.start, t.end` | `t = TUG().extract(data, sampling_rate_hz=60); t.features_, t.start_, t.end_` |
+| `extract_spatio_temporal_features(data)` / `extract_tug_features(data)` | unchanged calls; optional `sampling_rate_hz=` (default 60) |
+
+Result changes (verified against main 271fbd5 on synthetic, deterministic data with
+`tests/data/generate_gait_tug_main_reference.py`; main does not run on pandas 2, see below):
+
+- Main raised `AttributeError: 'DataFrame' object has no attribute 'append'` for **every** input with at least one
+  stride (`DataFrame.append` was removed in pandas 2; used by `_cut_data` and `_get_gait_sequence`). Replaced by
+  `pd.concat` (same semantics: `loc[start:end]` is inclusive; no sequences give an empty frame). With `append`
+  restored, all gait features, stride events (`start`, `end`, `tc`, `ic`, `min_vel`, `pre_ic`) and the TUG features,
+  `start` and `end` of the new code are **identical to main (max. absolute and relative deviation 0.0)** for the
+  single-bout (60 and 100 Hz), two-bout and two TUG cases (`tests/test_gait_tug_parity.py`).
+- Only deviation of the values: the `end` of the last of several walking bouts was `NaN` on main under pandas 2
+  (`sequ.iloc[-1]["end"] = ...` is a no-op chained assignment). Now it is the end of the last stride (two-bout case,
+  left/right: `NaN` -> 19.25 s / 18.75 s). `features_` does not depend on the bouts and is unaffected.
+- Data without any stride: main raised `ValueError: Columns must be same length as key`; now `features_` is an empty
+  frame with the usual index/column names and the high-level function returns an empty frame.
+- TUG without movement: main raised a numpy `argmax` error; now `ValueError: No TUG movement interval detected`. Missing
+  standing transition or fewer than two step peaks raise a clear `ValueError` (main: `IndexError`).
+- Event times that are integer samples up to floating point noise (< 1e-6 samples, e.g. nanosecond timestamps) are
+  snapped before they are passed to gaitmap (otherwise its `Int64` cast fails); other values are unchanged.
+
+Fixed:
+
+- `torso_bounce` (`body_posture_gait`) raised `TypeError: _apply_func_per_group() missing ... 'system'` and was not
+  importable from `body_posture_gait` (`__init__` imported `_torso_bounce` but exported `torso_bounce`). It now takes
+  `system` (default `"xsens"`), is exported, and returns the mean vertical (`z`) velocity per body part and channel
+  (before: a mis-indexed `data["T8"]["vel"]["z"]`; the feature name is now `torso_bounce`, not `abs_max`).
+
+Not changed: all COP code and results (`path_length_mm`, parity tests and `cop_main_reference.json` untouched);
+`MotionFeatureExtractor`, `extract_generic_features` and `extract_expert_features`.
+
 ### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
 
 Affected feature names: `fft_aggregated_centroid`, `fft_aggregated_variance`, `fft_aggregated_skew` and
