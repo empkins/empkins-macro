@@ -1,88 +1,66 @@
 # empkins-macro
 
-A Python package to analyze EmpkinS macro data.
+Extract motion and postural features from EmpkinS data.
 
+## Development
 
-## Description
-
-A longer description of the project goes here... (*will follow soon*)
-
-
-## Installation
-
-To work with the project you need to install Python >=3.10 and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-
-Then run the commands below to install [poethepoet](`https://poethepoet.natn.io`), get the latest source,
-and install the dependencies:
-
-With ssh access:
-
-```bash
-git clone git@github.com:empkins/empkins-macro.git
-uv tool install poethepoet
-uv sync --all-extras --dev
-```
-
-With https access:
+Requires Python 3.10 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/empkins/empkins-macro.git
-uv tool install poethepoet
-uv sync --all-extras --dev
+cd empkins-macro
+uv sync --locked --all-extras
+uv run poe ci_check
+uv run poe test
+uv build --no-sources
 ```
 
-All dependencies are specified in the main `pyproject.toml` when running `uv sync`.
+`uv run poe lint` checks fatal errors across the legacy codebase. `lint_strict` runs the
+full existing rule set; remaining legacy findings are not suppressed in configuration.
+`uv run poe format` formats source and tests. CI runs the fatal check and formatter check.
 
-### Working with the code
+Notebook tools are separate: `uv sync --group notebooks`, followed by
+`uv run poe register_ipykernel`. Runtime installations do not request BioPsyKit's Jupyter extra.
 
-**Note**: In order to use jupyter notebooks with the project you need to register a new IPython 
-kernel associated with the venv of the project (`poe register_ipykernel` - see below). 
-When creating a notebook, make to sure to select this kernel (top right corner of the notebook).
+To add a dependency, use `uv add <package>`; after metadata changes run `uv lock`.
 
-To run any of the tools required for the development workflow, use the `poe` commands of the 
-[poethepoet](https://github.com/nat-n/poethepoet) task runner:
+## Result correction (see [CHANGELOG](CHANGELOG.md))
+
+`static_periods`, `below_threshold` and `euclidean_distance` no longer report "100 % of the recording" when nothing is
+detected (BioPsyKit < 0.15 bug); they return `count_per_min = 0`, `ratio_percent = 0` and NaN durations. Recompute
+features that were created with older versions.
+
+## Dependencies
+
+`pyproject.toml` and `uv.lock` only reference remote sources (PyPI / git): BioPsyKit (`>=0.15,<1`) from PyPI and
+empkins-io as a direct git reference to its `main` branch (no tags; the lock pins the commit). To pick up a newer
+empkins-io, run `uv lock --upgrade-package empkins-io`.
+
+## Optional backends
+
+Install `empkins-macro[gait]` for gait and TUG analysis.
+
+## Local development against sibling repositories
+
+To work against local checkouts of sibling repositories (for example BioPsyKit or empkins-io), overlay them as
+editable installs, configured through environment variables (for example with [direnv](https://direnv.net)):
 
 ```bash
-$ poe
-docs                 Build the html docs using Sphinx.
-format               Reformat all files using black.
-format_check         Check, but not change, formatting using black.
-lint                 Lint all files with Prospector.
-test                 Run Pytest with coverage.
-update_version       Bump the version in pyproject.toml and empkins_macro.__init__ .
-register_ipykernel   Register a new IPython kernel named `empkins-macro` linked to the virtual environment.
-remove_ipykernel     Remove the associated IPython kernel.
+cp .envrc.example .envrc   # adapt UV_LOCAL_EDITABLES, then: direnv allow
 ```
 
-**Note**: The `poe` commands are only available if you are in the virtual environment associated with this project. 
-You can either activate the virtual environment manually (e.g., `source .venv/bin/activate`) or use the `uv run <task>` 
-command to run a task in the virtual environment.
+- `UV_NO_SYNC=1` keeps `uv run` from resetting the environment to the lock.
+- `UV_LOCAL_EDITABLES` lists checkout paths (separated by `:`; relative paths are relative to the project root). Only
+  packages that are already installed are replaced.
+- `deps_local` and `deps_remote` refuse to run in a git worktree (`uv sync` could modify the main checkout's
+  environment) unless `UV_DEPS_ALLOW_WORKTREE=1` is set.
 
-To add new dependencies you need for this repository:
-```bash
-uv add add <package_name>
-```
+Tasks (run with `uv run poe <task>`):
 
-To update dependencies after the `pyproject.toml` file was changed (It is a good idea to run this after a `git pull`):
-```bash
-uv sync
-```
+- `deps_local`: sync to the lock, then install the checkouts from `UV_LOCAL_EDITABLES` as editables, and show the status.
+- `deps_remote`: sync to the lock with all extras and show the status (back to PyPI / git versions).
+- `deps_status`: show version, source, git branch/dirty state and requirement check of the relevant packages.
 
-For more commands see the [official documentation](https://docs.astral.sh/uv/).
-
-### Format and Linting
-
-To ensure consistent code structure this project uses black and ruff to automatically check (and fix) the code format.
-
-```
-poe format  # runs ruff format and ruff lint with the autofix flag
-poe lint # runs ruff without autofix (will show issues that can not automatically be fixed)
-```
-
-If you want to check if all code follows the code guidelines, run `poe ci_check`.
-This can be useful in the CI context
-
-
-### Tests
-
-All tests are located in the `tests` folder and can be executed by using `poe test`.
+A plain `uv sync` also restores the remote versions but drops the extras of this project (`gait`); use
+`poe deps_remote` instead (or `uv sync --locked --all-extras --group dev`). The sync arguments can be overridden with
+`UV_DEPS_SYNC_ARGS`, which must still include the group that provides poe and `packaging` (e.g. `--group dev`).

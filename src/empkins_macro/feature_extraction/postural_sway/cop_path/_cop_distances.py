@@ -44,8 +44,6 @@ class CopDistanceCalculation(Algorithm):
         else:
             raise ValueError("DataFrame must contain at least one of the 'x' or 'y' columns.")
 
-
-
     def apply(self, data: pd.DataFrame) -> Self:
         """
         Run the COP distance calculation algorithm.
@@ -68,7 +66,7 @@ class CopDistanceCalculation(Algorithm):
 
         # flatten multi index columns if present
         if isinstance(cop_data.columns, pd.MultiIndex):
-            cop_data.columns = ['_'.join(map(str, col)).strip() for col in cop_data.columns.values]
+            cop_data.columns = ["_".join(map(str, col)).strip() for col in cop_data.columns.values]
 
         rename_x = {c: "x" for c in cop_data.columns if c.endswith("_x")}
         rename_y = {c: "y" for c in cop_data.columns if c.endswith("_y")}

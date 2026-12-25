@@ -33,11 +33,8 @@ def euclidean_distance(
     out_generic = pd.Series(result_dict)
 
     start_end = _euclidean_distance_threshold(dist, distance_thres)
-    if len(start_end) > 0:
-        out = compute_params_from_start_end_time_array(start_end, data)
-        out = pd.concat([out_generic, out])
-    else:
-        out = out_generic
+    out = compute_params_from_start_end_time_array(start_end, data)
+    out = pd.concat([out_generic, out])
 
     out = {("_".join(body_part), name, channel, axis): out}
     out = pd.concat(out, names=_INDEX_LEVELS)

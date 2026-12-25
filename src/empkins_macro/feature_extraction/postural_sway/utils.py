@@ -3,12 +3,10 @@ from scipy.signal import butter, sosfiltfilt
 from tpcp import Algorithm
 from typing_extensions import Self
 
-
 __all__ = ["BaseFilter", "ButterworthFilter"]
 
 
 class BaseFilter(Algorithm):
-
     _action_methods = ("apply",)
 
     output_: pd.DataFrame
@@ -18,7 +16,6 @@ class BaseFilter(Algorithm):
 
 
 class ButterworthFilter(BaseFilter):
-
     _action_methods = ("apply",)
 
     N: int

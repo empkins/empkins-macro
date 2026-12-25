@@ -42,6 +42,8 @@ select = [
     "ARG",
     # pandas-vet
     "PD",
+    # numpy-specific rules (NPY201: NumPy 2.0 deprecations)
+    "NPY",
     # pygrep-hooks
     "PGH",
     # flake8-bugbear

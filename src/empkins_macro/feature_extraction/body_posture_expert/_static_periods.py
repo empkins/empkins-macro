@@ -52,6 +52,19 @@ def static_periods(
     return pd.DataFrame(out, columns=["data"])
 
 
+def _to_inclusive_ends(sp_arr: pd.DataFrame) -> pd.DataFrame:
+    """Convert BioPsyKit's static regions ``[start, end)`` (exclusive end, >= 0.15) to inclusive ends.
+
+    Up to BioPsyKit 0.14 ``find_static_moments`` returned inclusive ends; the downstream code of this module relies on
+    that convention. Converting here keeps the results identical to the previous behavior.
+    """
+    if len(sp_arr) == 0:
+        return pd.DataFrame(columns=["start", "end"])
+    sp_arr = sp_arr.astype(int)
+    sp_arr["end"] -= 1
+    return sp_arr
+
+
 def _static_periods_per_body_part(
     data: pd.DataFrame,
     data_format: str,
@@ -73,7 +86,7 @@ def _static_periods_per_body_part(
             sampling_rate=sampling_rate,
             threshold=threshold,
         )
-        sp_list.append(sp_arr)
+        sp_list.append(_to_inclusive_ends(sp_arr))
 
     if len(body_part) > 1:
         sp_list = [

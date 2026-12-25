@@ -1,10 +1,9 @@
 # Module for rotary spectral analysis (RSA) of postural cop data.
-from typing import Self
-
 import numpy as np
 import pandas as pd
 from scipy.signal import butter, sosfiltfilt
 from tpcp import Algorithm
+from typing_extensions import Self
 
 
 class RotarySpectralAnalysis(Algorithm):
@@ -14,6 +13,7 @@ class RotarySpectralAnalysis(Algorithm):
     This algorithm calculates directional power spectral density components
     based on x and y cop data using a rotary spectrum method.
     """
+
     _action_methods = "run"
 
     rsa_data_: pd.DataFrame
@@ -46,20 +46,22 @@ class RotarySpectralAnalysis(Algorithm):
         # TODO: check that data format is correct
         if not isinstance(data, pd.DataFrame):
             raise TypeError("Input data must be a pandas DataFrame.")
-        if not all(col in data.columns for col in [('cop', 'both', 'total', 'x'), ('cop', 'both', 'total', 'y')]):
+        if not all(col in data.columns for col in [("cop", "both", "total", "x"), ("cop", "both", "total", "y")]):
             raise ValueError("Data must contain 'cop' columns for 'x' and 'y' sway data.")
 
-        cop_x = data[('cop', 'both', 'total', 'x')].values
-        cop_y = data[('cop', 'both', 'total', 'y')].values
+        cop_x = data[("cop", "both", "total", "x")].values
+        cop_y = data[("cop", "both", "total", "y")].values
 
-        self.rsa_data_ = self._calc_power_spectral_density(cop_x, cop_y, sampling_rate_hz, self.lowpass_cutoff_hz,
-                                                          self.bandpass_cutoff_hz, self.filter_order)
+        self.rsa_data_ = self._calc_power_spectral_density(
+            cop_x, cop_y, sampling_rate_hz, self.lowpass_cutoff_hz, self.bandpass_cutoff_hz, self.filter_order
+        )
 
         return self
 
     @staticmethod
-    def _calc_power_spectral_density(x: np.ndarray, y: np.ndarray, fsamp: float, lowpass_cutoff, bandpass_cutoff,
-                                     filter_order) -> pd.DataFrame:
+    def _calc_power_spectral_density(
+        x: np.ndarray, y: np.ndarray, fsamp: float, lowpass_cutoff, bandpass_cutoff, filter_order
+    ) -> pd.DataFrame:
         """
         Calculate the power spectral density (PSD) of x and y data using rotary spectral analysis.
         Parameters
@@ -83,11 +85,10 @@ class RotarySpectralAnalysis(Algorithm):
 
         """
 
-
         t = len(x) / fsamp
 
-        sos_low = butter(filter_order, lowpass_cutoff, 'low', fs=fsamp, output='sos')
-        sos_band = butter(filter_order, bandpass_cutoff, 'bandpass', fs=fsamp, output='sos')
+        sos_low = butter(filter_order, lowpass_cutoff, "low", fs=fsamp, output="sos")
+        sos_band = butter(filter_order, bandpass_cutoff, "bandpass", fs=fsamp, output="sos")
         x = sosfiltfilt(sos_low, x)
         x = sosfiltfilt(sos_band, x)
         y = sosfiltfilt(sos_low, y)
@@ -105,7 +106,6 @@ class RotarySpectralAnalysis(Algorithm):
         psd_cw = (np.abs(w_plus[pos_mask]) ** 2) / t
         psd_ccw = (np.abs(w_minus[pos_mask]) ** 2) / t
 
-
         # TODO: Consider applying a smoothing filter to the PSDs if needed.
         """
         kernel_size = min(60, len(psd_plus))
@@ -113,9 +113,5 @@ class RotarySpectralAnalysis(Algorithm):
         psd_plus = np.convolve(psd_plus, kernel, mode='same')
         psd_minus = np.convolve(psd_minus, kernel, mode='same')
         """
-        data = pd.DataFrame({
-            'frequency_hz': freqs_pos,
-            'PSD_CW': psd_cw,
-            'PSD_CCW': psd_ccw
-        }).set_index('frequency_hz')
+        data = pd.DataFrame({"frequency_hz": freqs_pos, "PSD_CW": psd_cw, "PSD_CCW": psd_ccw}).set_index("frequency_hz")
         return data

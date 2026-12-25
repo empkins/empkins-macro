@@ -7,7 +7,7 @@ except ImportError as e:
     raise ImportError("gaitmap is not installed. Please install gaitmap manually!") from e
 from scipy.ndimage import find_objects, label
 from scipy.signal import find_peaks
-from scipy.spatial.transform.rotation import Rotation
+from scipy.spatial.transform import Rotation
 
 
 class TUG:

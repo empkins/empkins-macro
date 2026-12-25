@@ -3,8 +3,9 @@
 import numpy as np
 import pandas as pd
 from tpcp import Algorithm
-from empkins_macro.feature_extraction.postural_sway.cop_path._cop_distances import CopDistanceCalculation
 from typing_extensions import Self
+
+from empkins_macro.feature_extraction.postural_sway.cop_path._cop_distances import CopDistanceCalculation
 
 
 class CopLengthCalculation(Algorithm):
@@ -20,7 +21,6 @@ class CopLengthCalculation(Algorithm):
 
     @staticmethod
     def _calculate_length(data: pd.DataFrame) -> float:
-
         distance_algo = CopDistanceCalculation()
         distance_algo.apply(data=data)
         dist_series = distance_algo.feature_data_["distance"]
@@ -50,7 +50,7 @@ class CopLengthCalculation(Algorithm):
 
         # flatten multi index columns if present
         if isinstance(cop_data.columns, pd.MultiIndex):
-            cop_data.columns = ['_'.join(map(str, col)).strip() for col in cop_data.columns.values]
+            cop_data.columns = ["_".join(map(str, col)).strip() for col in cop_data.columns.values]
 
         rename_x = {c: "x" for c in cop_data.columns if c.endswith("_x")}
         rename_y = {c: "y" for c in cop_data.columns if c.endswith("_y")}
