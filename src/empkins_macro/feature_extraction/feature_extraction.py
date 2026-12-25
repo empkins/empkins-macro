@@ -57,6 +57,13 @@ def extract_generic_features(
     :class:`~pandas.DataFrame`
         Features of all requested functions.
 
+    Raises
+    ------
+    TypeError
+        If ``data`` is not a DataFrame or an entry of ``feature_dict`` is not a mapping.
+    ValueError
+        If ``feature_dict`` is empty, a feature name or ``system`` is unknown.
+
     """
     from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
 
@@ -93,6 +100,13 @@ def extract_expert_features(
     -------
     :class:`~pandas.DataFrame`
         Features of all requested functions.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is not a DataFrame or an entry of ``feature_dict`` is not a mapping.
+    ValueError
+        If ``feature_dict`` is empty, a feature name or ``system`` is unknown, or the sampling rates conflict.
 
     Examples
     --------

@@ -1,13 +1,14 @@
 """Dictionary-configured motion feature extraction."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from inspect import signature
-from typing import Any, Literal, Self, get_args
+from typing import Any, Literal, get_args
 
 import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 from tpcp import Algorithm, make_action_safe
+from typing_extensions import Self
 
 FEATURE_TYPE = Literal["generic", "expert"]
 
@@ -104,7 +105,9 @@ class MotionFeatureExtractor(Algorithm):
             raise ValueError(f"Unknown motion capture system: {system!r}. Supported: {get_args(MOTION_CAPTURE_SYSTEM)}")
 
         registry = self._registry()
-        work = data.copy(deep=True)
+        # Shallow copy: the values are shared (bit-identical results, no memory-layout change); only the index of the copy
+        # is replaced, so the caller's data stay untouched.
+        work = data.copy(deep=False)
         if isinstance(work.index, pd.DatetimeIndex):
             if len(work):
                 work.index = pd.Index((work.index - work.index[0]).total_seconds(), name=work.index.name)
@@ -118,20 +121,10 @@ class MotionFeatureExtractor(Algorithm):
             entries = [params] if isinstance(params, Mapping) else params
             if not isinstance(entries, Sequence) or isinstance(entries, (str, bytes)) or not entries:
                 raise ValueError(f"Feature {name!r} requires a parameter dictionary or nonempty list")
-            func = registry[name]
-            accepts_rate = "sampling_rate" in signature(func).parameters
             for entry in entries:
                 if not isinstance(entry, Mapping):
                     raise TypeError(f"Parameters for {name!r} must be mappings")
-                entry = dict(entry)
-                if accepts_rate and sampling_rate is not None:
-                    if entry.get("sampling_rate", sampling_rate) != sampling_rate:
-                        raise ValueError(
-                            f"Conflicting sampling rates for '{name}': sampling_rate={sampling_rate} was passed "
-                            f"to extract(), but the parameter dict contains sampling_rate={entry['sampling_rate']}."
-                        )
-                    entry["sampling_rate"] = sampling_rate
-                outputs.append(func(data=work, system=system, **entry))
+                outputs.append(self._compute_entry(registry[name], name, work, system, entry, sampling_rate))
 
         features = pd.concat({self.feature_type: pd.concat(outputs)}, names=["feature_type"]).sort_index()
         self.features_ = features
@@ -144,3 +137,23 @@ class MotionFeatureExtractor(Algorithm):
         else:
             from empkins_macro.feature_extraction import body_posture_expert as module
         return {name: getattr(module, name) for name in module.__all__}
+
+    @staticmethod
+    def _compute_entry(
+        func: Callable[..., pd.DataFrame],
+        name: str,
+        data: pd.DataFrame,
+        system: MOTION_CAPTURE_SYSTEM,
+        params: Mapping[str, Any],
+        sampling_rate: float | None,
+    ) -> pd.DataFrame:
+        """Call one feature function with one parameter dictionary, injecting ``sampling_rate`` if applicable."""
+        params = dict(params)
+        if sampling_rate is not None and "sampling_rate" in signature(func).parameters:
+            if params.get("sampling_rate", sampling_rate) != sampling_rate:
+                raise ValueError(
+                    f"Conflicting sampling rates for '{name}': sampling_rate={sampling_rate} was passed "
+                    f"to extract(), but the parameter dict contains sampling_rate={params['sampling_rate']}."
+                )
+            params["sampling_rate"] = sampling_rate
+        return func(data=data, system=system, **params)
