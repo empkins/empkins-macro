@@ -28,8 +28,10 @@ To add a dependency, use `uv add <package>`; after metadata changes run `uv lock
 
 `static_periods`, `below_threshold` and `euclidean_distance` no longer report "100 % of the recording" when nothing is
 detected (BioPsyKit < 0.15 bug); they return `count_per_min = 0`, `ratio_percent = 0` and NaN durations. Recompute
-features that were created with older versions. Follow-ups: [#2](https://github.com/empkins/empkins-macro/issues/2)
-(hard-coded 60 Hz), [#3](https://github.com/empkins/empkins-macro/issues/3) (NaN and constant signals).
+features that were created with older versions. Event durations are now half-open and use the real sampling rate
+(required parameter `sampling_rate`, e.g. `extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)`;
+see CHANGELOG). Follow-up: [#3](https://github.com/empkins/empkins-macro/issues/3)
+(NaN and constant signals).
 
 ## Dependencies
 
