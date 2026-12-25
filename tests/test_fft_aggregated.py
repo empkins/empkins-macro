@@ -198,3 +198,59 @@ def test_generic_wrappers_pass_one_aggregate_per_call(name, monkeypatch):
     monkeypatch.setattr(base_functions, name, spy)
     getattr(generic, name)(_frame(_signal()), "mvnx_segment", {"vel": ["Head"]}, system="xsens")
     assert seen == AGGREGATES
+
+
+# --- norm variants ----------------------------------------------------------------------------------------------
+
+NORM_FUNCS = ["fft_aggregated_norm", "fft_aggregated_norm_nan_safe"]
+MAIN_NORM_CENTROID = 9.23071598111995  # recorded on main for _signal(8)
+MAIN_NORM_VARIANCE = 115.90952378361345
+
+
+def _norm_func(name):
+    from empkins_macro.feature_extraction import base_functions
+
+    return getattr(base_functions, name)
+
+
+@pytest.mark.parametrize("name", NORM_FUNCS)
+@pytest.mark.parametrize("aggregate", AGGREGATES)
+def test_norm_values_match_numpy_reference(name, aggregate):
+    values = _signal(8)
+    out = _norm_func(name)(pd.DataFrame(values, columns=list("xyz")), aggregate)
+    assert list(out.index) == ["norm"]
+    assert out["norm"] == pytest.approx(numpy_reference(np.linalg.norm(values, axis=1), aggregate), rel=1e-9)
+
+
+def test_norm_values_unchanged_to_main():
+    # values produced by main for ``_signal(8)`` (single aggregate; default was the first aggregate, the centroid)
+    data = pd.DataFrame(_signal(8), columns=list("xyz"))
+    for name in NORM_FUNCS:
+        assert _norm_func(name)(data)["norm"] == pytest.approx(MAIN_NORM_CENTROID, rel=1e-12)
+        assert _norm_func(name)(data, "variance")["norm"] == pytest.approx(MAIN_NORM_VARIANCE, rel=1e-12)
+
+
+@pytest.mark.parametrize("name", NORM_FUNCS)
+def test_norm_more_than_one_aggregate_raises(name):
+    data = pd.DataFrame(_signal(9), columns=list("xyz"))
+    with pytest.raises(ValueError, match="exactly one"):
+        _norm_func(name)(data, ["centroid", "variance"])
+
+
+def test_norm_nan_safe_edge_cases():
+    func = _norm_func("fft_aggregated_norm_nan_safe")
+    for data in (pd.DataFrame({"x": [], "y": []}, dtype=float), pd.DataFrame({"x": [np.nan] * 5, "y": [1.0] * 5})):
+        out = func(data)
+        assert list(out.index) == ["norm"] and out.isna().all()
+    values = _signal(10, 40)
+    values[5, 1] = np.inf
+    values[20:23, 0] = np.nan  # longest finite section: rows 23..39
+    out = func(pd.DataFrame(values, columns=list("xyz")), "centroid")
+    assert out["norm"] == pytest.approx(numpy_reference(np.linalg.norm(values[23:], axis=1), "centroid"))
+
+
+def test_nan_safe_excludes_inf_rows():
+    values = _signal(11, 40)
+    values[10, 2] = np.inf  # splits into rows 0..9 and 11..39
+    out = fft_aggregated_nan_safe(pd.DataFrame(values, columns=list("xyz")), "centroid")
+    np.testing.assert_allclose(out.to_numpy(), [numpy_reference(values[11:, i], "centroid") for i in range(3)])

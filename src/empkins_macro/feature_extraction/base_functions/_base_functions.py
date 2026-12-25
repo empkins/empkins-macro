@@ -197,30 +197,79 @@ def _longest_complete_section(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def fft_aggregated_nan_safe(data: pd.DataFrame, param: str | Sequence[str] | None = None) -> pd.Series:
-    """Like :func:`fft_aggregated`, restricted to the longest section in which all axes are finite."""
+    """Compute one spectral aggregate per axis on the longest section in which all axes are finite.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        One column per axis. Rows with NaN or infinite values in any axis are excluded from the section.
+    param : str or sequence of str, optional
+        The single aggregate to compute (``"centroid"``, ``"variance"``, ``"skew"`` or ``"kurtosis"``).
+        Defaults to ``"centroid"``.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis, indexed by the last column level. All values are NaN if there is no finite section.
+
+    Raises
+    ------
+    ValueError
+        If ``param`` does not select exactly one aggregate.
+
+    See Also
+    --------
+    fft_aggregated : Aggregate without section selection.
+
+    """
     return fft_aggregated(_longest_complete_section(data), param)
 
 
-def fft_aggregated_norm(data: pd.DataFrame, param: Sequence[str] | None = None) -> pd.Series:
-    from tsfresh.feature_extraction.feature_calculators import fft_aggregated
+def fft_aggregated_norm(data: pd.DataFrame, param: str | Sequence[str] | None = None) -> pd.Series:
+    """Compute one spectral aggregate of the Euclidean norm over all axes.
 
-    if param is None:
-        param = ["centroid", "variance", "skew", "kurtosis"]
-    if isinstance(param, str):
-        param = [param]
-    param = [{"aggtype": param_name} for param_name in param]
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        One column per axis.
+    param : str or sequence of str, optional
+        The single aggregate to compute (``"centroid"``, ``"variance"``, ``"skew"`` or ``"kurtosis"``).
+        Defaults to ``"centroid"``.
 
-    norm = np.linalg.norm(data, axis=1)
-    out = next(iter(fft_aggregated(norm, param=param)))[1] if np.nansum(norm, axis=0) != 0 else np.nan
-    return pd.Series([out], index=pd.Index(["norm"]))
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``. NaN if the norm is empty, not finite, or all zero.
+
+    Raises
+    ------
+    ValueError
+        If ``param`` does not select exactly one aggregate.
+
+    """
+    return fft_aggregated(norm(data), param)
 
 
-def fft_aggregated_norm_nan_safe(data: pd.DataFrame, param: Sequence[str] | None = None) -> pd.Series:
-    # pick the longest section without nans to approximate fft
-    arr = np.linalg.norm(data, axis=1)  # Extract out first column from dataframe as array
-    m = np.concatenate(([True], np.isnan(arr), [True]))  # Mask
-    ss = np.flatnonzero(m[1:] != m[:-1]).reshape(-1, 2)  # Start-stop limits
-    start, stop = ss[(ss[:, 1] - ss[:, 0]).argmax()]  # Get max interval, interval limits
+def fft_aggregated_norm_nan_safe(data: pd.DataFrame, param: str | Sequence[str] | None = None) -> pd.Series:
+    """Compute one spectral aggregate of the norm on the longest section in which all axes are finite.
 
-    section = data.iloc[start:stop]
-    return fft_aggregated_norm(section, param)
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        One column per axis. Rows with NaN or infinite values in any axis are excluded from the section.
+    param : str or sequence of str, optional
+        The single aggregate to compute (``"centroid"``, ``"variance"``, ``"skew"`` or ``"kurtosis"``).
+        Defaults to ``"centroid"``.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``. NaN if there is no finite section.
+
+    Raises
+    ------
+    ValueError
+        If ``param`` does not select exactly one aggregate.
+
+    """
+    return fft_aggregated_norm(_longest_complete_section(data), param)
