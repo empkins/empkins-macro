@@ -69,14 +69,22 @@ Result changes (edge cases only; all default results with finite or NaN-containi
   `drop_incomplete=True`.
 - `overlap_percent` is always read as percent. Values in `(0, 1]` (read as fraction by biopsykit) emit a
   `UserWarning`; `overlap_percent=1` raised on main and now means 1 %.
+- `CopDistanceCalculationSlidingWindow(prepro_algo=...)` now really uses the filter output (on main the filter was
+  applied but its result discarded, so `prepro_algo` had no effect). The filter runs on a clone over the COP axes of
+  the whole recording, with the `sampling_rate_hz` of `apply` (overrides the filter's `fs`), before the distances and
+  window sums are computed. Example on synthetic data (`cop_xy(2000)`, 60 Hz, 10 s window, 75 % overlap,
+  `ButterworthFilter(N=5, Wn=10, btype="low", fs=60)`): sum of the window sums 4085.57 -> 2324.06 (-43 %), window 0:
+  377.31 -> 210.40 (the size of the change depends on the data and filter; no study data were evaluated).
+  **Analyses that used `prepro_algo` with this class must be recomputed.** Without `prepro_algo` nothing changes.
+  Zebris exports often contain NaN; with `prepro_algo`, leading/trailing NaN rows are trimmed before filtering (they do
+  not distort the time base), while NaN inside the recording raise a `ValueError` (filtering across the gaps left by
+  `nan_policy="drop"` would use a wrong time base): interpolate or remove inner gaps first. Without `prepro_algo`,
+  NaN rows are dropped as on main.
 
 Fixes:
 
 - `CopDistanceCalculationSlidingWindow` no longer assigns `self.distance_algo` inside `apply` (violated the tpcp
   contract: a constructor parameter was changed by running).
-
-Known issue (unchanged, to be fixed separately): `prepro_algo` of `CopDistanceCalculationSlidingWindow` is applied but
-its output is discarded, so it has no effect on the result. Kept for parity with main.
 
 Migration notes for direct users:
 

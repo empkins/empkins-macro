@@ -1,5 +1,6 @@
 """Legacy windowed COP distance sums using cloned child algorithms."""
 
+import numpy as np
 import pandas as pd
 from tpcp import make_action_safe
 from typing_extensions import Self
@@ -37,8 +38,11 @@ class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
     overlap_percent : float
         Window overlap in percent.
     prepro_algo : BaseFilter, optional
-        Legacy parameter without effect on the result: as on main, the filter is applied but its output is discarded
-        (known bug, deliberately kept for parity; it will be fixed separately).
+        Filter that is cloned and applied to the COP axes of the whole recording before the distances are computed;
+        its output is used. The ``sampling_rate_hz`` of :meth:`apply` overrides its ``fs``. Data that contain NaN
+        have their leading/trailing NaN rows trimmed before filtering; NaN inside the recording raise a ``ValueError``
+        together with ``prepro_algo`` (filtering across gaps is not meaningful; interpolate or remove them first).
+        Before this fix the output of the filter was discarded (see CHANGELOG, "Result changes").
     distance_algo : CopSamplewiseDistanceCalculation, optional
         Distance child (cloned for every run); defaults to ``CopSamplewiseDistanceCalculation()``.
     nan_policy : {"drop", "raise"}
@@ -86,6 +90,21 @@ class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
         self.nan_policy = nan_policy
         self.drop_incomplete = drop_incomplete
 
+    @staticmethod
+    def _trim_outer_nan(cop_data: pd.DataFrame) -> pd.DataFrame:
+        """Strip leading/trailing NaN rows (no effect on the time base); inner gaps raise."""
+        valid = ~prepare_cop_data(cop_data, nan_policy="keep").isna().any(axis=1).to_numpy()
+        if not valid.any():
+            return cop_data.iloc[:0]
+        first, last = np.flatnonzero(valid)[[0, -1]]
+        if not valid[first : last + 1].all():
+            raise ValueError(
+                "prepro_algo cannot be combined with NaN samples inside the recording: filtering across gaps is "
+                "not meaningful. Interpolate or remove the gaps first (leading/trailing NaN rows are trimmed "
+                "automatically)."
+            )
+        return cop_data.iloc[first : last + 1]
+
     @make_action_safe
     def apply(self, cop_data: pd.DataFrame, sampling_rate_hz: float) -> Self:  # type: ignore[override]
         """Calculate the windowed path length.
@@ -104,10 +123,11 @@ class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
         """
         self._clear_results()
         if self.prepro_algo is not None:
-            # TODO(known bug, kept for parity with main): the filter is applied to the raw data but its result is
-            # discarded, so ``prepro_algo`` has no effect on the output. To be fixed separately (with quantification).
-            self.prepro_algo.clone().apply(data=cop_data)
-        work = prepare_cop_data(cop_data, nan_policy=self.nan_policy)
+            cop_data = self._trim_outer_nan(cop_data)
+        # The filter runs on a clone (parameter unchanged) with the sampling rate of ``apply``; its output is used.
+        work = prepare_cop_data(
+            cop_data, self.prepro_algo, nan_policy=self.nan_policy, sampling_rate_hz=sampling_rate_hz
+        )
         distance = (self.distance_algo or CopSamplewiseDistanceCalculation()).clone().apply(data=work)
         window = SlidingWindowComputation(
             algorithm=_DistanceSum(),

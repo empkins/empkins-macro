@@ -149,15 +149,83 @@ def test_sliding_window_drop_incomplete_is_opt_in():
     assert get_results(kept) == {}
 
 
-def test_legacy_sliding_window_prepro_algo_has_no_effect_like_main():
-    """Known bug of main, kept for parity: the filter result is discarded (to be fixed in a separate PR)."""
-    prepro = ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE)
+def _legacy_prepro_window_sums():
+    prepro = ButterworthFilter(N=5, Wn=10, btype="low", fs=RATE)
+    algo = CopDistanceCalculationSlidingWindow(window_size_sec=10, overlap_percent=75, prepro_algo=prepro)
+    return prepro, algo, algo.apply(cop_xy(2000), sampling_rate_hz=RATE).output_["distance_sum"]
+
+
+def test_legacy_sliding_window_prepro_algo_is_applied():
+    """Filter output is used (main discarded it): sum 4085.57 -> 2324.06 (-43 %), window 0: 377.31 -> 210.40."""
+    _, _, out = _legacy_prepro_window_sums()
+    plain = CopDistanceCalculationSlidingWindow(window_size_sec=10, overlap_percent=75)
+    plain_out = plain.apply(cop_xy(2000), sampling_rate_hz=RATE).output_["distance_sum"]
+    np.testing.assert_allclose(plain_out.sum(), 4085.5703979270347, rtol=1e-10)
+    np.testing.assert_allclose(plain_out.iloc[0], 377.3055036964623, rtol=1e-10)
+    np.testing.assert_allclose(out.sum(), 2324.0620895572106, rtol=1e-10)
+    np.testing.assert_allclose(out.iloc[0], 210.39776708156117, rtol=1e-10)
+    # equals the path of explicitly filtered data
+    filtered = ButterworthFilter(N=5, Wn=10, btype="low", fs=RATE).apply(cop_xy(2000), sampling_rate_hz=RATE).output_
+    expected = CopDistanceCalculationSlidingWindow(window_size_sec=10, overlap_percent=75)
+    expected_out = expected.apply(filtered, sampling_rate_hz=RATE).output_["distance_sum"]
+    np.testing.assert_allclose(out, expected_out, rtol=1e-10)
+
+
+def test_legacy_sliding_window_prepro_algo_does_not_modify_prepro_and_uses_apply_rate():
+    prepro = ButterworthFilter(N=2, Wn=2.0, btype="low", fs=999.0)  # fs is overridden by sampling_rate_hz
     algo = CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75, prepro_algo=prepro)
     out = algo.apply(cop_xy(), sampling_rate_hz=RATE).output_
-    np.testing.assert_allclose(out["distance_sum"], _arr(REF["window_prepro_xy_2_75"]["values"]), rtol=1e-12)
-    np.testing.assert_allclose(out["distance_sum"], _arr(REF["window_xy_2_75"]["values"]), rtol=1e-12)
+    ref = CopDistanceCalculationSlidingWindow(
+        window_size_sec=2, overlap_percent=75, prepro_algo=ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE)
+    )
+    np.testing.assert_allclose(out, ref.apply(cop_xy(), sampling_rate_hz=RATE).output_, rtol=1e-12)
+    assert not np.allclose(out["distance_sum"], _arr(REF["window_xy_2_75"]["values"]), rtol=1e-6)
     assert get_results(prepro) == {}
+    assert prepro.fs == 999.0
     assert algo.get_params()["prepro_algo"] is prepro
+
+
+def test_legacy_sliding_window_prepro_algo_with_inner_nan_raises():
+    """Gap behavior: no filtering across inner gaps; without prepro_algo NaN rows are still dropped like on main."""
+    prepro = ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE)
+    data = with_nan(cop_xy())
+    with pytest.raises(ValueError, match="Interpolate or remove the gaps first"):
+        CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75, prepro_algo=prepro).apply(
+            data, sampling_rate_hz=RATE
+        )
+    out = CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75).apply(data, sampling_rate_hz=RATE)
+    np.testing.assert_allclose(out.output_["distance_sum"], _arr(REF["window_nan_2_75"]["values"]), rtol=1e-12)
+
+
+def test_legacy_sliding_window_prepro_algo_trims_leading_and_trailing_nan():
+    prepro = ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE)
+    base = cop_xy()
+    data = base.copy()
+    data.iloc[:5, 0] = np.nan
+    data.iloc[-7:, 1] = np.nan
+    out = CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75, prepro_algo=prepro).apply(
+        data, sampling_rate_hz=RATE
+    )
+    trimmed = base.iloc[5:-7]
+    expected = CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75, prepro_algo=prepro).apply(
+        trimmed, sampling_rate_hz=RATE
+    )
+    pd.testing.assert_frame_equal(out.output_, expected.output_)
+    np.testing.assert_allclose(
+        out.output_["distance_sum"],
+        CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75)
+        .apply(
+            ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE).apply(trimmed, sampling_rate_hz=RATE).output_,
+            sampling_rate_hz=RATE,
+        )
+        .output_["distance_sum"],
+        rtol=1e-12,
+    )
+
+
+def test_main_reference_prepro_equals_unfiltered_window_sums():
+    """Before value: on main the filter had no effect, i.e. the prepro reference equals the plain window reference."""
+    np.testing.assert_array_equal(_arr(REF["window_prepro_xy_2_75"]["values"]), _arr(REF["window_xy_2_75"]["values"]))
 
 
 def test_path_length_prepro_algo_is_applied_with_apply_sampling_rate_after_dropna():
