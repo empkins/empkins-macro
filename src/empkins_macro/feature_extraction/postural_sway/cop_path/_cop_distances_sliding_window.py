@@ -1,25 +1,71 @@
-# Module for sliding window path length calculation of postural cop data.
+"""Legacy windowed COP distance sums using cloned child algorithms."""
 
-from typing import Any
-
-import numpy as np
 import pandas as pd
-from biopsykit.utils.array_handling import sliding_window
-from tpcp import Algorithm, Parameter
+from tpcp import make_action_safe
 from typing_extensions import Self
 
-from empkins_macro.feature_extraction.postural_sway.cop_path import CopDistanceCalculation
-from empkins_macro.feature_extraction.postural_sway.utils import BaseFilter
+from empkins_macro.feature_extraction._base_algorithm import BaseAlgorithm
+from empkins_macro.feature_extraction.postural_sway._helper import prepare_cop_data
+from empkins_macro.feature_extraction.postural_sway._sliding_window import SlidingWindowComputation
+from empkins_macro.feature_extraction.postural_sway.cop_path._cop_samplewise_distance import (
+    CopSamplewiseDistanceCalculation,
+)
+
+__all__ = ["CopDistanceCalculationSlidingWindow"]
 
 
-class CopDistanceCalculationSlidingWindow(Algorithm):
-    _action_methods = ("apply",)
+class _DistanceSum(BaseAlgorithm):
+    """Sum of the first column of a distance frame."""
 
-    window_size_sec: Parameter[int]
-    overlap_percent: Parameter[float]
-    prepro_algo: Parameter[BaseFilter | None]
-    distance_algo: Parameter[CopDistanceCalculation | None]
+    @make_action_safe
+    def apply(self, data: pd.DataFrame, *, sampling_rate_hz: float | None = None) -> Self:
+        self._clear_results()
+        self.output_ = pd.DataFrame({"distance_sum": [data.iloc[:, 0].sum()]})
+        return self
 
+
+class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
+    """Sum of the sample-wise COP distances in sliding windows (legacy interface).
+
+    The distances are calculated once for the whole recording and then summed per window, so the first sample of a
+    window includes the step from the last sample of the previous window.
+
+    Parameters
+    ----------
+    window_size_sec : int
+        Window length in seconds.
+    overlap_percent : float
+        Window overlap in percent.
+    prepro_algo : BaseFilter, optional
+        Filter cloned and applied to the data before the distances are calculated.
+    distance_algo : CopSamplewiseDistanceCalculation, optional
+        Distance child (cloned for every run); defaults to ``CopSamplewiseDistanceCalculation()``.
+    nan_policy : {"drop", "raise"}
+        Handling of NaN samples (legacy default ``"drop"``).
+    drop_incomplete : bool
+        Legacy default ``False`` keeps the last, shorter window; ``True`` processes complete windows only.
+
+    Attributes
+    ----------
+    output_ : pd.DataFrame
+        Column ``distance_sum`` indexed by ``window_index``.
+    distance_algo_ : BaseAlgorithm
+        Executed clone of the distance child.
+    window_algorithm_ : SlidingWindowComputation
+        Executed window computation (window bounds in ``windows_``).
+    feature_data_ : pd.DataFrame
+        Legacy alias of ``output_``.
+    """
+
+    window_size_sec: int
+    overlap_percent: float
+    prepro_algo: BaseAlgorithm | None
+    distance_algo: BaseAlgorithm | None
+    nan_policy: str
+    drop_incomplete: bool
+
+    distance_algo_: BaseAlgorithm
+    window_algorithm_: SlidingWindowComputation
     feature_data_: pd.DataFrame
 
     def __init__(
@@ -27,79 +73,45 @@ class CopDistanceCalculationSlidingWindow(Algorithm):
         *,
         window_size_sec: int = 60,
         overlap_percent: float = 75,
-        prepro_algo: BaseFilter | None = None,
-        distance_algo: CopDistanceCalculation | None = None,
+        prepro_algo: BaseAlgorithm | None = None,
+        distance_algo: BaseAlgorithm | None = None,
+        nan_policy: str = "drop",
+        drop_incomplete: bool = False,
     ):
-        """
-        Initializes the SlidingWindowDistanceCalculation algorithm.
-        """
         self.window_size_sec = window_size_sec
         self.overlap_percent = overlap_percent
-        self.prepro_algo = prepro_algo  # may be None or an Algorithm-like object with .apply/.output_
-        self.distance_algo = distance_algo  # may be None or any Algorithm with .apply() + feature_data_
+        self.prepro_algo = prepro_algo
+        self.distance_algo = distance_algo
+        self.nan_policy = nan_policy
+        self.drop_incomplete = drop_incomplete
 
-    @staticmethod
-    def _sliding_window_path_length(
-        cop_data: pd.DataFrame | pd.Series, sampling_rate_hz: float, window_size_sec: int, overlap_percent: float
-    ) -> list[Any]:
-        """
-        Calculate the sum of COP distances within sliding windows.
-        """
-
-        if isinstance(cop_data, pd.DataFrame):
-            distances = cop_data["distance"] if "distance" in cop_data.columns else cop_data.iloc[:, 0]
-        else:
-            distances = pd.Series(cop_data)
-
-        sw = sliding_window(
-            data=distances, sampling_rate=sampling_rate_hz, window_sec=window_size_sec, overlap_percent=overlap_percent
-        )
-
-        sum_distances = []
-        for i, window in enumerate(sw):
-            window_distance = np.nansum(window)
-            sum_distances.append({"window_index": i, "distance_sum": window_distance})
-
-        return sum_distances
-
-    def apply(self, cop_data: pd.DataFrame, sampling_rate_hz: float) -> Self:
-        """Apply the sliding window path length calculation algorithm.
+    @make_action_safe
+    def apply(self, cop_data: pd.DataFrame, sampling_rate_hz: float) -> Self:  # type: ignore[override]
+        """Calculate the windowed path length.
 
         Parameters
         ----------
         cop_data : pd.DataFrame
-            DataFrame containing COP distance data with 'x', 'y' and 'distance' column.
+            One COP trajectory, see :class:`CopSamplewiseDistanceCalculation`.
         sampling_rate_hz : float
             Sampling rate in Hz.
-        window_seconds : int
-            Length of each sliding window in seconds.
-        overlap_percent : float
-            Overlap percentage between consecutive windows.
 
         Returns
         -------
-        list[Any]
-            List of dictionaries containing window index and distance sum for each window.
+        Self
+            The instance with the window sums in ``output_``.
         """
-
-        if not isinstance(cop_data, pd.DataFrame):
-            raise TypeError("cop_data must be a pandas DataFrame!")
-
-        if self.prepro_algo is not None:
-            self.prepro_algo.apply(data=cop_data)
-
-        if self.distance_algo is None:
-            self.distance_algo = CopDistanceCalculation()
-
-        self.distance_algo.apply(data=cop_data)
-        cop_dist_df = self.distance_algo.feature_data_
-
-        distance_sums = self._sliding_window_path_length(
-            cop_data=cop_dist_df,
-            sampling_rate_hz=sampling_rate_hz,
+        self._clear_results()
+        work = prepare_cop_data(cop_data, self.prepro_algo, nan_policy=self.nan_policy)
+        distance = (self.distance_algo or CopSamplewiseDistanceCalculation()).clone().apply(data=work)
+        window = SlidingWindowComputation(
+            algorithm=_DistanceSum(),
             window_size_sec=self.window_size_sec,
             overlap_percent=self.overlap_percent,
-        )
-        self.feature_data_ = pd.DataFrame(distance_sums).set_index("window_index")
-
+            drop_incomplete=self.drop_incomplete,
+        ).apply(distance.output_, sampling_rate_hz=sampling_rate_hz)
+        self.output_ = window.output_.droplevel(-1)
+        self.distance_algo_ = distance
+        self.window_algorithm_ = window
+        self.feature_data_ = self.output_  # legacy name
         return self
