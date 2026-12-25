@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from inspect import getmembers, isfunction, signature
+from inspect import getmembers, isfunction
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -39,26 +39,30 @@ def extract_generic_features(
     feature_dict: dict[str, dict[str, Any] | Sequence[dict[str, Any]]],
     system: MOTION_CAPTURE_SYSTEM,
 ) -> pd.DataFrame:
-    from empkins_macro.feature_extraction import generic
+    """Extract generic features.
 
-    if isinstance(data.index, pd.DatetimeIndex):
-        data.index -= data.index[0]
-        data.index = data.index.total_seconds()
+    Thin wrapper around :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`.
 
-    feature_funcs = dict(getmembers(generic, isfunction))
-    feature_funcs = {key: val for key, val in feature_funcs.items() if not str(key).startswith("_")}
-    result_list = []
-    for feature_name, param_list in feature_dict.items():
-        assert feature_name in feature_funcs, f"Function {feature_name} not found!"
-        if isinstance(param_list, dict):
-            param_list = [param_list]
-        for param_dict in param_list:
-            result_list.append(feature_funcs[feature_name](data=data, system=system, **param_dict))
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion capture data. It is not modified.
+    feature_dict : dict
+        Feature name -> parameter dict (or list of parameter dicts). It is not modified.
+    system : str
+        Motion capture system.
 
-    result_data = pd.concat(result_list)
-    result_data = pd.concat({"generic": result_data}, names=["feature_type"])
-    result_data = result_data.sort_index()
-    return result_data
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Features of all requested functions.
+
+    """
+    from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
+
+    return (
+        MotionFeatureExtractor(feature_dict=feature_dict, feature_type="generic").extract(data, system=system).features_
+    )
 
 
 def extract_expert_features(
@@ -69,12 +73,14 @@ def extract_expert_features(
 ) -> pd.DataFrame:
     """Extract expert (body posture) features.
 
+    Thin wrapper around :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`.
+
     Parameters
     ----------
     data : :class:`~pandas.DataFrame`
-        Motion capture data.
+        Motion capture data. It is not modified.
     feature_dict : dict
-        Feature name -> parameter dict (or list of parameter dicts).
+        Feature name -> parameter dict (or list of parameter dicts). It is not modified.
     system : str
         Motion capture system.
     sampling_rate : float, optional
@@ -91,38 +97,12 @@ def extract_expert_features(
     Examples
     --------
     >>> extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)  # doctest: +SKIP
+
     """
-    import empkins_macro.feature_extraction.body_posture_expert as expert
+    from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
 
-    if isinstance(data.index, pd.DatetimeIndex):
-        data.index -= data.index[0]
-        data.index = data.index.total_seconds()
-
-    feature_funcs = dict(getmembers(expert, isfunction))
-    feature_funcs = {key: val for key, val in feature_funcs.items() if not str(key).startswith("_")}
-
-    result_list = []
-    for feature_name, param_list in feature_dict.items():
-        assert feature_name in feature_funcs, f"Function {feature_name} not found!"
-        if isinstance(param_list, dict):
-            param_list = [param_list]
-        accepts_rate = "sampling_rate" in signature(feature_funcs[feature_name]).parameters
-        for param_dict in param_list:
-            param_dict = dict(param_dict)
-            if accepts_rate and sampling_rate is not None:
-                if param_dict.get("sampling_rate", sampling_rate) != sampling_rate:
-                    raise ValueError(
-                        f"Conflicting sampling rates for '{feature_name}': sampling_rate={sampling_rate} was passed "
-                        f"to extract_expert_features, but the parameter dict contains "
-                        f"sampling_rate={param_dict['sampling_rate']}."
-                    )
-                param_dict["sampling_rate"] = sampling_rate
-            result_list.append(feature_funcs[feature_name](data=data, system=system, **param_dict))
-
-    result_data = pd.concat(result_list)
-    result_data = pd.concat({"expert": result_data}, names=["feature_type"])
-    result_data = result_data.sort_index()
-    return result_data
+    extractor = MotionFeatureExtractor(feature_dict=feature_dict, feature_type="expert")
+    return extractor.extract(data, system=system, sampling_rate=sampling_rate).features_
 
 
 def extract_spatio_temporal_features(
