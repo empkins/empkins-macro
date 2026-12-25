@@ -17,8 +17,17 @@
 - **API:** `sampling_rate` (Hz) is now a required parameter of `below_threshold` and `euclidean_distance` (second
   positional parameter after `body_part`, as already in `static_periods`) and of the helpers
   `start_end_array_indices_to_time` and `compute_params_from_start_end_time_array`. There is no silent 60 Hz default
-  anymore; a missing sampling rate raises a `TypeError`, a non-positive or non-finite one a `ValueError`. With
-  `extract_expert_features`, add `sampling_rate` to the parameter dict of these three features.
+  anymore; a missing sampling rate raises a `TypeError`, a non-positive or non-finite one a `ValueError`. If the
+  index of the data is in seconds (or datetime/timedelta) and its median sample spacing deviates by more than 1 % from
+  `1 / sampling_rate`, a `UserWarning` is issued.
+- `extract_expert_features` has a new optional parameter `sampling_rate`. It is passed to every feature function that
+  has a `sampling_rate` parameter (`static_periods`, `below_threshold`, `euclidean_distance`) unless the parameter dict
+  of the feature already contains it; differing values raise a `ValueError`. Migration:
+
+  ```python
+  extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)
+  # or per feature: {"euclidean_distance": {"body_part": [...], "sampling_rate": 60}}
+  ```
 - `start_end_array_indices_to_time` no longer modifies its input array and validates its input.
 
 Example (one 2 s event in a 10 s recording; before / after):
