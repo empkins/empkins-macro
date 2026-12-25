@@ -204,11 +204,14 @@ def test_index_mismatch_warns_for_datetime_index():
         compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, 60)
 
 
-@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
-def test_no_false_warning_for_datetime_index_units(recwarn, unit):
-    index = pd.date_range("2024-01-01", periods=20, freq="100ms").as_unit(unit if unit != "s" else "ms")
-    data = pd.DataFrame({"x": np.zeros(20)}, index=index.as_unit(unit) if unit != "s" else index)
-    compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, 10)
+@pytest.mark.parametrize(
+    ("unit", "freq", "fs"), [("s", "1s", 1), ("ms", "100ms", 10), ("us", "100ms", 10), ("ns", "100ms", 10)]
+)
+def test_no_false_warning_for_datetime_index_units(recwarn, unit, freq, fs):
+    index = pd.date_range("2024-01-01", periods=20, freq=freq).as_unit(unit)
+    assert index.unit == unit
+    data = pd.DataFrame({"x": np.zeros(20)}, index=index)
+    compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, fs)
     assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
 
 
