@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from inspect import getmembers, isfunction
+from inspect import getmembers, isfunction, signature
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -62,8 +62,36 @@ def extract_generic_features(
 
 
 def extract_expert_features(
-    data: pd.DataFrame, feature_dict: dict[str, dict[str, Any]], system: MOTION_CAPTURE_SYSTEM
+    data: pd.DataFrame,
+    feature_dict: dict[str, dict[str, Any]],
+    system: MOTION_CAPTURE_SYSTEM,
+    sampling_rate: float | None = None,
 ) -> pd.DataFrame:
+    """Extract expert (body posture) features.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion capture data.
+    feature_dict : dict
+        Feature name -> parameter dict (or list of parameter dicts).
+    system : str
+        Motion capture system.
+    sampling_rate : float, optional
+        Sampling rate of ``data`` in Hz. Passed to every feature function that has a ``sampling_rate`` parameter
+        (``static_periods``, ``below_threshold``, ``euclidean_distance``) unless the parameter dict of the feature
+        contains it already. There is no default: if neither this argument nor the parameter dict provides it for
+        such a feature, a ``TypeError`` is raised. If both are given and differ, a ``ValueError`` is raised.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Features of all requested functions.
+
+    Examples
+    --------
+    >>> extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)  # doctest: +SKIP
+    """
     import empkins_macro.feature_extraction.body_posture_expert as expert
 
     if isinstance(data.index, pd.DatetimeIndex):
@@ -78,7 +106,17 @@ def extract_expert_features(
         assert feature_name in feature_funcs, f"Function {feature_name} not found!"
         if isinstance(param_list, dict):
             param_list = [param_list]
+        accepts_rate = "sampling_rate" in signature(feature_funcs[feature_name]).parameters
         for param_dict in param_list:
+            param_dict = dict(param_dict)
+            if accepts_rate and sampling_rate is not None:
+                if param_dict.get("sampling_rate", sampling_rate) != sampling_rate:
+                    raise ValueError(
+                        f"Conflicting sampling rates for '{feature_name}': sampling_rate={sampling_rate} was passed "
+                        f"to extract_expert_features, but the parameter dict contains "
+                        f"sampling_rate={param_dict['sampling_rate']}."
+                    )
+                param_dict["sampling_rate"] = sampling_rate
             result_list.append(feature_funcs[feature_name](data=data, system=system, **param_dict))
 
     result_data = pd.concat(result_list)

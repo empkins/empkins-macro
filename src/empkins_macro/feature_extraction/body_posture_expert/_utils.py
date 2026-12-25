@@ -1,5 +1,7 @@
 from collections.abc import Sequence
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -62,10 +64,51 @@ def start_end_array_indices_to_time(data: pd.DataFrame, start_end: np.ndarray, s
     return pd.DataFrame(times[bounds], columns=["start", "end"])
 
 
+def _warn_if_index_mismatch(data: pd.DataFrame, sampling_rate: float) -> None:
+    """Warn if the sample spacing of a time-based index does not match ``sampling_rate``."""
+    index = data.index
+    if len(index) < 2:
+        return
+    if isinstance(index, (pd.DatetimeIndex, pd.TimedeltaIndex)):
+        diffs = np.diff(np.asarray(index.asi8, dtype=float)) * 1e-9
+    elif pd.api.types.is_float_dtype(index.dtype):
+        diffs = np.diff(index.to_numpy(dtype=float))
+    else:  # integer / RangeIndex: sample numbers, no time information
+        return
+    spacing = float(np.median(diffs))
+    if not np.isclose(spacing, 1 / sampling_rate, rtol=0.01):
+        warnings.warn(
+            f"The median sample spacing of the data index ({spacing:.6g} s, i.e. {1 / spacing:.6g} Hz) does not match "
+            f"the given sampling_rate ({sampling_rate:g} Hz, i.e. {1 / sampling_rate:.6g} s). Durations, counts and "
+            "ratios are computed with the given sampling_rate.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
 def compute_params_from_start_end_time_array(
     start_end: pd.DataFrame, data: pd.DataFrame, sampling_rate: float
 ) -> pd.Series:
+    """Compute count, ratio and duration statistics of events.
+
+    Parameters
+    ----------
+    start_end : :class:`~pandas.DataFrame`
+        Events with columns ``start`` and ``end`` in seconds (half-open intervals).
+    data : :class:`~pandas.DataFrame`
+        Data the events were detected in; its length defines the recording length.
+    sampling_rate : float
+        Sampling rate of ``data`` in Hz (required). The recording length is ``len(data) / sampling_rate``. If the
+        index of ``data`` is in seconds (float) or a datetime/timedelta index, a ``UserWarning`` is issued when its
+        median sample spacing deviates by more than 1 % from ``1 / sampling_rate``.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        ``count_per_min``, ``ratio_percent``, ``max_duration_sec``, ``mean_duration_sec``, ``std_duration_sec``.
+    """
     sampling_rate = _check_sampling_rate(sampling_rate)
+    _warn_if_index_mismatch(data, sampling_rate)
     data_len = len(data) / sampling_rate
     if len(start_end) == 0:
         # no period detected at all: explicit values with the same output form
