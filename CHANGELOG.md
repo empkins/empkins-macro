@@ -47,8 +47,9 @@ threshold" (a bug caused by BioPsyKit < 0.15, which returned a `[[0, 0]]` / `end
 wrapped around to the whole recording). Evidence: in an internal study dataset, about two thirds of the
 `euclidean_distance` groups had `ratio_percent >= 99` although the mean distance was well above `distance_thres`.
 
-**Features computed with older versions must be recomputed.** Results for recordings with at least one detected period
-are unchanged (verified with regression tests against BioPsyKit 0.13.2).
+**Features computed with older versions must be recomputed.** This correction alone leaves recordings with at least one
+detected period unchanged (verified with regression tests against BioPsyKit 0.13.2); those results change through the
+correction above.
 
 Related follow-up issue: [#3](https://github.com/empkins/empkins-macro/issues/3) (NaN and
 constant signals).
