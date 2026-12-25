@@ -114,3 +114,75 @@ correction above.
 
 Related follow-up issue: [#3](https://github.com/empkins/empkins-macro/issues/3) (NaN and
 constant signals).
+
+### Postural sway: tpcp algorithms with clone-safe children (new API, defaults unchanged)
+
+New public classes (all return `self`, results in `output_`, no state kept between runs):
+
+- `empkins_macro.feature_extraction.BaseAlgorithm` (`apply(data, *, sampling_rate_hz=None)`, `output_`).
+- `postural_sway.SlidingWindowComputation`: child algorithm in the constructor (tunable via `algorithm__<param>`),
+  cloned for every window.
+- `postural_sway.cop_path`: `CopSamplewiseDistanceCalculation`, `CopPathLengthCalculation`, `CopPathZeroCrossings`,
+  `CopBackwardsLeaning`.
+
+New opt-in options (defaults reproduce main):
+
+- `nan_policy="drop" | "raise"` on the COP distance/path-length/sliding-window classes (default `"drop"`: NaN rows are
+  removed as before; parity with main is pinned in `tests/test_cop_parity.py`). `CopPathZeroCrossings` and
+  `CopBackwardsLeaning` are new and default to `"raise"`. `RotarySpectralAnalysis` has
+  `nan_policy="propagate" | "raise"` (default `"propagate"`: NaN input gives a NaN spectrum, as before).
+- `drop_incomplete: bool = False` on `SlidingWindowComputation` and `CopDistanceCalculationSlidingWindow`: by default
+  the last, shorter window is kept as before; `True` only processes complete windows.
+- `RotarySpectralAnalysis`: `apply(data, *, sampling_rate_hz)` next to `run`, `lowpass_cutoff_hz=None` /
+  `bandpass_cutoff_hz=None` skip a filter, `normalization="density"` returns a one-sided PSD (Parseval-consistent).
+  The default `normalization="legacy"` and the filter cascade are unchanged; the wide Zebris frame
+  (`("cop", "both", "total", "x"/"y")` plus further columns, also with named column levels and a float `time` index)
+  still works. Whether the cascade is appropriate remains open
+  ([#6](https://github.com/empkins/empkins-macro/issues/6)).
+- `PsdFeatureExtraction.apply` accepts several channels (`output_` indexed by `channel`, `feature`).
+- `CopPathLengthCalculation(prepro_algo=...)` applies the filter (new API): it runs after the NaN handling, i.e.
+  across the gaps left by `nan_policy="drop"`, and uses the `sampling_rate_hz` given to `apply`.
+- Elapsed time of the `window` baseline of `CopPathZeroCrossings`/`CopBackwardsLeaning` (`reset_origin=True`) is taken
+  from a datetime/timedelta index, otherwise computed from the sample position and `sampling_rate_hz`.
+
+Legacy classes `CopDistanceCalculation`, `CopLengthCalculation`, `CopDistanceCalculationSlidingWindow` and
+`PsdFeatureExtraction.run` stay (with `feature_data_`) and are thin wrappers of the new classes. They are
+**deprecated in favor of the new classes**; no warning is emitted yet.
+
+Result changes (edge cases only; all default results with finite or NaN-containing COP data are identical to main):
+
+- `PsdFeatureExtraction` with a PSD that contains NaN (e.g. RSA of NaN data): main returned 0.0 Hz for
+  `median_frequency`, `mode_frequency`, `bandwidth_95`, `f25`, `f50`, `f75` and silently dropped `total_power`,
+  `mean_frequency` and `spectral_skewness` (6 rows). Now all 9 features are NaN (9 rows). The 0.0 Hz values were not
+  real results.
+- `PsdFeatureExtraction` with an all-zero PSD: main returned 7 rows with 0.0 values (`mean_frequency` and
+  `spectral_skewness` missing); now 9 rows, `total_power = 0.0`, all other features NaN.
+- Negative PSD values or a non-uniform frequency grid now raise a `ValueError` (main computed meaningless values).
+- Data that are not longer than one window (`CopDistanceCalculationSlidingWindow`/`SlidingWindowComputation`): main
+  raised a numpy error; now one (possibly shorter) window is processed, or a `ValueError` with
+  `drop_incomplete=True`.
+- `overlap_percent` is always read as percent. Values in `(0, 1]` (read as fraction by biopsykit) emit a
+  `UserWarning`; `overlap_percent=1` raised on main and now means 1 %.
+
+Fixes:
+
+- `CopDistanceCalculationSlidingWindow` no longer assigns `self.distance_algo` inside `apply` (violated the tpcp
+  contract: a constructor parameter was changed by running).
+
+Known issue (unchanged, to be fixed separately): `prepro_algo` of `CopDistanceCalculationSlidingWindow` is applied but
+its output is discarded, so it has no effect on the result. Kept for parity with main.
+
+Migration notes for direct users:
+
+- `SlidingWindowComputation`: pass the child as `algorithm=` to the constructor (it is cloned per window, never run
+  itself); results are in `output_` (index level `window_index`), `windows_` (half-open sample bounds) and
+  `algorithms_`.
+- `PsdFeatureExtraction().apply(...)`: `output_` has a `channel` index level. Use `feature_data_` (as `run` did) or
+  `droplevel("channel")` before `groupby(...).apply(...)` patterns that expect only `feature` in the index.
+- `ButterworthFilter.apply(data, sampling_rate_hz=...)` overrides `fs`.
+- `feature_data_` of the legacy classes no longer exists before the first `apply` (main set an empty frame in
+  `__init__`).
+
+Numerics: verified against main 271fbd5 (`tests/test_cop_parity.py`, reference `tests/data/cop_main_reference.json`):
+distances, path lengths (with and without NaN rows), sliding-window sums including the last incomplete window, RSA on
+the wide Zebris frame and PSD features agree to 1e-10 relative tolerance or better.
