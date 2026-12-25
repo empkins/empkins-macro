@@ -4,8 +4,9 @@
 
 ### ⚠️ Result correction: polynomial coefficient labels and `diff_head_tail` (temporal change features)
 
-**⚠️ Same column names, swapped meaning: `linefit_a0`/`linefit_a1` and `polyfit_2d_a0`/`a1`/`a2` (incl. the `_half`
-variants) changed their meaning. Analyses using these features must be recomputed and any interpretation re-checked.**
+**⚠️ Same column names, swapped meaning: `linefit_a0`/`a1` and `polyfit_2d_a0`/`a2` (incl. the `_half` variants)
+swapped meaning; `polyfit_2d_a1` is unchanged. Analyses using these features must be recomputed and any
+interpretation re-checked. Do not mix stored feature files computed before and after this change.**
 
 `np.polynomial.polynomial.polyfit` returns the coefficients in ascending order (constant term first), but the labels
 were assigned in reverse. Now `aN` is the coefficient of `x**N` (`x` = window index 0, 1, 2, ...), i.e. `a0` is the
@@ -19,13 +20,16 @@ Example, row `y = 2 + 3x` (`linefit_1d`):
 | after  | 2 (intercept) | 3 (slope)    |
 
 Example, row `y = 1 + 2x + 3x²` (`polyfit_2d`): before `a0 = 3, a1 = 2, a2 = 1`; after `a0 = 1, a1 = 2, a2 = 3`.
-The column order of the output also changes from `a{N}, …, a0` to `a0, …, a{N}`. Hence, on main `linefit_a0` was the
+For direct calls of the functions, the column order of the output also changes from `a{N}, …, a0` to `a0, …, a{N}`
+(`extract_temporal_features` returns long format, where features are addressed by name and the order is irrelevant).
+Hence, on main `linefit_a0` was the
 **slope** and `linefit_a1` the **intercept**; for `polyfit_2d`, `a0` was the quadratic and `a2` the constant term.
-The middle coefficient `polyfit_2d_a1` keeps its meaning (but is moved in the column order).
+The middle coefficient `polyfit_2d_a1` keeps its meaning.
 
 `diff_head_tail` now uses the mean of the last 3 samples (`[-3:]`) as tail instead of `[-4:-1]`, which skipped the last
-sample and was not symmetric to the head (`[:3]`). Example: `1..10` gives `-7` (before: `-6`). All values of
-`diff_head_tail` change (unless the series is constant).
+sample and was not symmetric to the head (`[:3]`). Example: `1..10` gives `-7` (before: `-6`). The value
+changes whenever the 4th-to-last and the last sample differ. For fewer than 6 samples, head and tail overlap (for 3 or
+fewer samples the result is always 0).
 
 ### Result correction: "no period detected" (requires BioPsyKit >= 0.15)
 

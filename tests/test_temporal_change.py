@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from empkins_macro.feature_extraction import extract_temporal_features
 from empkins_macro.feature_extraction.temporal_change._temporal_change import (
     diff_head_tail,
     linefit_1d,
@@ -59,3 +60,22 @@ def test_diff_head_tail_includes_last_sample():
     data = pd.DataFrame([[0.0, 0, 0, 5, 5, 5, 5, 0, 0, 30]])
     # tail = mean(0, 0, 30) = 10, head = 0
     assert diff_head_tail(data)["diff_head_tail"].iloc[0] == pytest.approx(-10.0)
+
+
+def test_diff_head_tail_short_series_overlap():
+    # n = 4: head = mean(0, 1, 2) = 1, tail = mean(1, 2, 3) = 2
+    assert diff_head_tail(pd.DataFrame([[0.0, 1, 2, 3]]))["diff_head_tail"].iloc[0] == pytest.approx(-1.0)
+    # n = 3: head and tail are identical
+    assert diff_head_tail(pd.DataFrame([[5.0, 1, 9]]))["diff_head_tail"].iloc[0] == pytest.approx(0.0)
+
+
+def test_extract_temporal_features_long_format():
+    x = np.arange(10)
+    index = pd.MultiIndex.from_product([["s1"], x], names=["subject", "window_count"])
+    data = pd.DataFrame({"value": 2.0 + 3.0 * x}, index=index)
+    out = extract_temporal_features(data, ["linefit_1d"])
+    values = out["data"]
+    a1 = values[values.index.get_level_values("temporal_change") == "linefit_a1"]
+    a0 = values[values.index.get_level_values("temporal_change") == "linefit_a0"]
+    assert a1.iloc[0] == pytest.approx(3.0)
+    assert a0.iloc[0] == pytest.approx(2.0)

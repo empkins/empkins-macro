@@ -17,7 +17,14 @@ def max_min(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def diff_head_tail(data: pd.DataFrame) -> pd.DataFrame:
-    """Calculate the mean of the first 3 minus the mean of the last 3 values for each row in a dataframe."""
+    """Calculate the mean of the first 3 minus the mean of the last 3 values for each row in a dataframe.
+
+    Notes
+    -----
+    For fewer than 6 values, head and tail overlap; for 3 or fewer values both cover the same samples and the result
+    is always 0. NaN values are skipped when computing the means (``skipna``), whereas the polynomial fits
+    (:func:`linefit_1d`, :func:`polyfit_2d`, ...) return NaN for rows containing NaN.
+    """
     out = data.iloc[:, :3].mean(axis=1) - data.iloc[:, -3:].mean(axis=1)
     return out.to_frame(name="diff_head_tail")
 
