@@ -52,8 +52,8 @@ checkout paths (colon-separated), and run `direnv allow`. Keep `UV_NO_SYNC=1` se
 - `uv run --no-sync poe deps_local` syncs to remote dependencies, then overlays installed packages with the local
   editables in `UV_LOCAL_EDITABLES` and reports their status.
 - `uv run --no-sync poe deps_remote` restores the locked remote dependencies with all extras and reports their status.
-- `uv run --no-sync poe deps_status` reports versions, sources, git state and requirement checks. Check the actual
-  import path as well when using a worktree.
+- `uv run --no-sync poe deps_status` reports versions and sources, plus git state and requirement checks
+  for local editable installs. Check the actual import path as well when using a worktree.
 - Never run `deps_local` or `deps_remote` inside a worktree, even with the worktree guard override. They sync the main
   environment. The read-only `deps_status` is safe in a worktree with the prefix above.
 
@@ -66,8 +66,11 @@ In a worktree, run each command with the variable prefix from "Git worktrees".
 - Format: `uv run --no-sync poe format`
 - Format check: `uv run --no-sync poe format_check`
 - Lint: `uv run --no-sync poe lint` (only checks E9, F63, F7, F82, NPY201)
-- Optional stricter lint: `uv run --no-sync poe lint_strict` (full Ruff rule set, including legacy findings)
-- Same checks as CI: `uv run --no-sync poe ci_check` (lint and format check)
+- Optional stricter lint: `uv run --no-sync poe lint_strict` (full configured Ruff rule set,
+  including legacy findings)
+- CI lint and format checks: `uv run --no-sync poe ci_check`
+
+CI also runs the tests, builds the package, and smoke-tests the wheel on Python 3.10, 3.11, and 3.12.
 
 Before finishing a task, run the relevant tests and `poe ci_check`, and report what you ran and the result.
 
@@ -120,6 +123,6 @@ Every change goes through one of three lanes. When in doubt, take the stricter l
   check `git show --stat` before pushing.
 - Push your branch and open a pull request only when told to. Then use `git push -u origin <branch>` and
   `gh pr create --draft`; the PR description lists what changed and why, tests run with results, and open questions.
-- Never merge PRs, mark them ready for review, force-push to shared branches, or delete remote branches.
+- Never merge PRs, mark them ready for review, force-push, or delete remote branches.
 - Never commit generated files (`coverage.xml`, `.coverage`, `htmlcov`, `build`, `dist`, `__pycache__`) or `HANDOFF.md`.
 - On macOS, use `sed -i ''` for in-place edits.
