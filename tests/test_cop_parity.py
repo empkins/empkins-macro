@@ -223,6 +223,27 @@ def test_legacy_sliding_window_prepro_algo_trims_leading_and_trailing_nan():
     )
 
 
+def test_legacy_sliding_window_prepro_algo_nan_policy_raise_does_not_trim():
+    prepro = ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE)
+    data = cop_xy()
+    data.iloc[:5, 0] = np.nan
+    algo = CopDistanceCalculationSlidingWindow(
+        window_size_sec=2, overlap_percent=75, prepro_algo=prepro, nan_policy="raise"
+    )
+    with pytest.raises(ValueError, match="nan_policy='raise'"):
+        algo.apply(data, sampling_rate_hz=RATE)
+
+
+def test_legacy_sliding_window_prepro_algo_all_nan_and_too_short_raise_clear_errors():
+    prepro = ButterworthFilter(N=2, Wn=2.0, btype="low", fs=RATE)
+    algo = CopDistanceCalculationSlidingWindow(window_size_sec=2, overlap_percent=75, prepro_algo=prepro)
+    all_nan = cop_xy() * np.nan
+    with pytest.raises(ValueError, match="no valid COP samples"):
+        algo.apply(all_nan, sampling_rate_hz=RATE)
+    with pytest.raises(ValueError, match="too short for prepro_algo"):
+        algo.apply(cop_xy(n=5), sampling_rate_hz=RATE)
+
+
 def test_main_reference_prepro_equals_unfiltered_window_sums():
     """Before value: on main the filter had no effect, i.e. the prepro reference equals the plain window reference."""
     np.testing.assert_array_equal(_arr(REF["window_prepro_xy_2_75"]["values"]), _arr(REF["window_xy_2_75"]["values"]))

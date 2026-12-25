@@ -79,7 +79,9 @@ Result changes (edge cases only; all default results with finite or NaN-containi
   Zebris exports often contain NaN; with `prepro_algo`, leading/trailing NaN rows are trimmed before filtering (they do
   not distort the time base), while NaN inside the recording raise a `ValueError` (filtering across the gaps left by
   `nan_policy="drop"` would use a wrong time base): interpolate or remove inner gaps first. Without `prepro_algo`,
-  NaN rows are dropped as on main.
+  NaN rows are dropped as on main. Trimming only happens with `nan_policy="drop"`; with `"raise"` any NaN raises.
+  All-NaN data raise "no valid COP samples", a recording shorter than the filter's `padlen` raises "too short for
+  prepro_algo".
 
 Fixes:
 

@@ -40,7 +40,7 @@ class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
     prepro_algo : BaseFilter, optional
         Filter that is cloned and applied to the COP axes of the whole recording before the distances are computed;
         its output is used. The ``sampling_rate_hz`` of :meth:`apply` overrides its ``fs``. Data that contain NaN
-        have their leading/trailing NaN rows trimmed before filtering; NaN inside the recording raise a ``ValueError``
+        have their leading/trailing NaN rows trimmed before filtering (``nan_policy="drop"`` only; ``"raise"`` raises on any NaN); NaN inside the recording raise a ``ValueError``
         together with ``prepro_algo`` (filtering across gaps is not meaningful; interpolate or remove them first).
         Before this fix the output of the filter was discarded (see CHANGELOG, "Result changes").
     distance_algo : CopSamplewiseDistanceCalculation, optional
@@ -95,7 +95,7 @@ class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
         """Strip leading/trailing NaN rows (no effect on the time base); inner gaps raise."""
         valid = ~prepare_cop_data(cop_data, nan_policy="keep").isna().any(axis=1).to_numpy()
         if not valid.any():
-            return cop_data.iloc[:0]
+            raise ValueError("no valid COP samples")
         first, last = np.flatnonzero(valid)[[0, -1]]
         if not valid[first : last + 1].all():
             raise ValueError(
@@ -122,12 +122,19 @@ class CopDistanceCalculationSlidingWindow(BaseAlgorithm):
             The instance with the window sums in ``output_``.
         """
         self._clear_results()
-        if self.prepro_algo is not None:
+        if self.prepro_algo is not None and self.nan_policy == "drop":
             cop_data = self._trim_outer_nan(cop_data)
         # The filter runs on a clone (parameter unchanged) with the sampling rate of ``apply``; its output is used.
-        work = prepare_cop_data(
-            cop_data, self.prepro_algo, nan_policy=self.nan_policy, sampling_rate_hz=sampling_rate_hz
-        )
+        try:
+            work = prepare_cop_data(
+                cop_data, self.prepro_algo, nan_policy=self.nan_policy, sampling_rate_hz=sampling_rate_hz
+            )
+        except ValueError as err:
+            if self.prepro_algo is not None and "padlen" in str(err):
+                raise ValueError(
+                    "The recording is too short for prepro_algo (need > padlen samples, see the filter's padlen)."
+                ) from err
+            raise
         distance = (self.distance_algo or CopSamplewiseDistanceCalculation()).clone().apply(data=work)
         window = SlidingWindowComputation(
             algorithm=_DistanceSum(),
