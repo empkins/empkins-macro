@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- `MotionFeatureExtractor` (`empkins_macro.feature_extraction`): tpcp algorithm that computes generic or expert
+  features from a feature dictionary (`feature_dict`, `feature_type="generic" | "expert"`). `extract(data, *, system,
+  sampling_rate=None)` returns `self`; the result is in `features_` and is cleared at the start of every run. It only
+  orchestrates the existing feature functions, so the results are identical to calling them directly (pinned by parity
+  tests). `sampling_rate` follows the semantics of `extract_expert_features` (injected into features that have such a
+  parameter, conflict with the parameter dict raises a `ValueError`, no default). `system` is validated against
+  `typing.get_args(MOTION_CAPTURE_SYSTEM)`, so every system known to `empkins-io` (e.g. `mediapipe`) is accepted.
+- `generic.__all__` lists the public generic feature functions.
+
+### Changed
+
+- `extract_generic_features` and `extract_expert_features` now delegate to `MotionFeatureExtractor`. Results are
+  unchanged. They no longer modify the passed data (a `DatetimeIndex` was converted to seconds in place before) or the
+  feature dictionary (`_sanitize_multicolumn_input` replaced `param_dict[channel]` in place), and an unknown feature
+  name raises a `ValueError` instead of an `AssertionError`.
+
 ### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
 
 Affected feature names: `fft_aggregated_centroid`, `fft_aggregated_variance`, `fft_aggregated_skew` and
