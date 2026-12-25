@@ -24,6 +24,7 @@ EXPECTED = {
     "multi_two_regions": ([1.0, 6.0], [2.8, 7.8]),
     "multi_region_at_end": ([8.0], [9.8]),
     "multi_nothing_static": ([], []),
+    "multi_one_empty": ([], []),
     "multi_no_intersection": ([], []),
 }
 

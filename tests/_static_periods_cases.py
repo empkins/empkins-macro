@@ -19,6 +19,7 @@ CASES = {
     "multi_two_regions": {"a": [0, 1, 2, 5, 6, 7], "b": [1, 2, 3, 6, 7, 8]},
     "multi_region_at_end": {"a": [6, 7, 8, 9], "b": [8, 9]},
     "multi_nothing_static": {"a": [], "b": []},
+    "multi_one_empty": {"a": [], "b": [3, 4, 5]},
     "multi_no_intersection": {"a": [1, 2], "b": [5, 6]},
 }
 
