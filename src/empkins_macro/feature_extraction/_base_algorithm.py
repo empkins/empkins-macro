@@ -7,7 +7,21 @@ from typing_extensions import Self
 __all__ = ["BaseAlgorithm"]
 
 
-class BaseAlgorithm(Algorithm):
+class _AlgorithmWithResults(Algorithm):
+    """Result lifecycle shared by algorithms with different result roles (private).
+
+    :class:`BaseAlgorithm` (``apply`` -> ``output_``) and the gait/TUG algorithms (own actions and result names) both
+    derive from it, so that gait results are not forced into the COP ``apply`` contract.
+    """
+
+    def _clear_results(self) -> None:
+        """Delete all result attributes (public names ending with an underscore) of earlier runs."""
+        for name in tuple(vars(self)):
+            if name.endswith("_") and not name.startswith("_"):
+                delattr(self, name)
+
+
+class BaseAlgorithm(_AlgorithmWithResults):
     """Base class for algorithms that turn a data frame into an ``output_`` data frame.
 
     Contract for subclasses:
@@ -28,12 +42,6 @@ class BaseAlgorithm(Algorithm):
     _action_methods = ("apply",)
 
     output_: pd.DataFrame
-
-    def _clear_results(self) -> None:
-        """Delete all result attributes (public names ending with an underscore) of earlier runs."""
-        for name in tuple(vars(self)):
-            if name.endswith("_") and not name.startswith("_"):
-                delattr(self, name)
 
     def apply(self, data: pd.DataFrame, *, sampling_rate_hz: float | None = None) -> Self:
         """Apply the algorithm to ``data``.
