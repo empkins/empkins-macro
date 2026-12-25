@@ -147,33 +147,58 @@ def abs_energy_norm(data: pd.DataFrame) -> pd.Series:
     return series
 
 
-def fft_aggregated(data: pd.DataFrame, param: Sequence[str] | None = None) -> pd.Series:
-    from tsfresh.feature_extraction.feature_calculators import fft_aggregated
+def fft_aggregated(data: pd.DataFrame, param: str | Sequence[str] | None = None) -> pd.Series:
+    """Compute one spectral aggregate per axis (column) of ``data``.
 
-    if param is None:
-        param = ["centroid", "variance", "skew", "kurtosis"]
-    if isinstance(param, str):
-        param = [param]
-    param = [{"aggtype": pn} for pn in param]
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        One column per axis.
+    param : str or sequence of str, optional
+        The single aggregate to compute (``"centroid"``, ``"variance"``, ``"skew"`` or ``"kurtosis"``).
+        Defaults to ``"centroid"``.
 
-    if np.nansum(data, axis=0) != 0:
-        out = np.apply_along_axis(fft_aggregated, axis=0, arr=data, param=param)
-        out = [next(x[1] for x in o) for o in out]
-    else:
-        out = np.nan
-    out = pd.Series(out, index=data.columns.get_level_values(level=-1))
-    return out
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis, indexed by the last column level. An axis yields NaN if it is empty, contains
+        non-finite values, or is all zero.
+
+    Raises
+    ------
+    ValueError
+        If ``param`` does not select exactly one aggregate.
+
+    """
+    from tsfresh.feature_extraction.feature_calculators import fft_aggregated as calculate
+
+    params = [param] if isinstance(param, str) else list(param if param is not None else ["centroid"])
+    if len(params) != 1:
+        raise ValueError(f"Select exactly one FFT aggregate per call, got {params!r}.")
+    values = []
+    for col in data:
+        samples = data[col].to_numpy(dtype=float)
+        if not len(samples) or not np.isfinite(samples).all() or not np.any(samples):
+            values.append(np.nan)
+        else:
+            values.append(next(iter(calculate(samples, [{"aggtype": params[0]}])))[1])
+    return pd.Series(values, index=data.columns.get_level_values(-1))
 
 
-def fft_aggregated_nan_safe(data: pd.DataFrame, param: Sequence[str] | None = None) -> pd.Series:
-    # pick the longest section without nans to approximate fft
-    arr = data.iloc[:, 0].values  # Extract out first column from dataframe as array
-    m = np.concatenate(([True], np.isnan(arr), [True]))  # Mask
-    ss = np.flatnonzero(m[1:] != m[:-1]).reshape(-1, 2)  # Start-stop limits
-    start, stop = ss[(ss[:, 1] - ss[:, 0]).argmax()]  # Get max interval, interval limits
+def _longest_complete_section(data: pd.DataFrame) -> pd.DataFrame:
+    """Return the longest run of rows in which all columns are finite (empty frame if there is none)."""
+    valid = np.isfinite(data.to_numpy(dtype=float)).all(axis=1)
+    edges = np.diff(np.r_[False, valid, False].astype(int))
+    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
+    if not len(starts):
+        return data.iloc[:0]
+    index = np.argmax(ends - starts)
+    return data.iloc[starts[index] : ends[index]]
 
-    section = data.iloc[start:stop]
-    return fft_aggregated(section, param)
+
+def fft_aggregated_nan_safe(data: pd.DataFrame, param: str | Sequence[str] | None = None) -> pd.Series:
+    """Like :func:`fft_aggregated`, restricted to the longest section in which all axes are finite."""
+    return fft_aggregated(_longest_complete_section(data), param)
 
 
 def fft_aggregated_norm(data: pd.DataFrame, param: Sequence[str] | None = None) -> pd.Series:
