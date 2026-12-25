@@ -260,6 +260,10 @@ def test_wrappers_raise_value_error_for_unknown_system_and_feature(motion):
 
 # --- central feature registry -----------------------------------------------------------------------------------
 
+# The reference was generated on macOS/arm64, where it matches the pre-registry code bit for bit. Summation and FFT
+# kernels differ in the last bits between platforms (e.g. Linux CI), so the stored reference is compared with a
+# relative tolerance of a few ulp-scale; exact equality is asserted against direct calls in the parity tests above.
+RTOL = 1e-12
 DATA_DIR = Path(__file__).parent / "data"
 REFERENCE_CONFIGS = {
     "single": {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis"]}},
@@ -291,12 +295,16 @@ def test_generic_output_is_bit_identical_to_pre_registry_reference(feature, moti
         expected = reference.loc[config_name]
         public = getattr(generic, feature)(data=motion, system="xsens", **config)
         extracted = MotionFeatureExtractor(feature_dict={feature: config}).extract(motion, system="xsens").features_
-        pd.testing.assert_frame_equal(public, expected, check_exact=True, check_dtype=False)
+        pd.testing.assert_frame_equal(public, expected, rtol=RTOL, atol=0, check_dtype=False)
         pd.testing.assert_series_equal(
             public.dtypes, _direct(generic, "generic", motion, {feature: config}).dtypes, check_exact=True
         )
         pd.testing.assert_frame_equal(
-            extracted.droplevel("feature_type").sort_index(), expected.sort_index(), check_exact=True, check_dtype=False
+            extracted.droplevel("feature_type").sort_index(),
+            expected.sort_index(),
+            rtol=RTOL,
+            atol=0,
+            check_dtype=False,
         )
 
 
