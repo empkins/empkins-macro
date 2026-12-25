@@ -1,5 +1,6 @@
 """Helpers to validate and prepare COP trajectories."""
 
+import warnings
 from typing import Literal
 
 import numpy as np
@@ -88,7 +89,11 @@ def centered(
 
     Elapsed time is taken from a datetime/timedelta index. For any other index it is computed from the sample
     position and ``sampling_rate_hz`` (``position / sampling_rate_hz``), independent of the index values. Only
-    without a sampling rate the numeric index values are interpreted as seconds.
+    without a sampling rate the numeric index values are interpreted as seconds (an integer index then raises a
+    ``UserWarning``, because it usually holds sample numbers; pass ``sampling_rate_hz``).
+
+    With ``nan_policy="drop"`` and a non-time index, the position-based time is counted over the *remaining* rows,
+    i.e. it shifts by the number of rows dropped before a sample.
     """
     if not reset_origin:
         return data.copy()
@@ -101,6 +106,12 @@ def centered(
             raise ValueError("sampling_rate_hz must be finite and positive")
         elapsed = np.arange(len(data)) / sampling_rate_hz
     else:
+        if pd.api.types.is_integer_dtype(data.index.dtype):
+            warnings.warn(
+                "Integer index interpreted as seconds for the origin window; pass sampling_rate_hz.",
+                UserWarning,
+                stacklevel=5,
+            )
         elapsed = np.asarray(data.index - data.index[0], dtype=float)
     mask = (elapsed >= window[0]) & (elapsed <= window[1])
     if not mask.any():

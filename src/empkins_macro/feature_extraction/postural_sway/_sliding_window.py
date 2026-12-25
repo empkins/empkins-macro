@@ -105,7 +105,7 @@ class SlidingWindowComputation(BaseAlgorithm):
                 f"overlap_percent={self.overlap_percent} is interpreted as percent, not as a fraction "
                 "(use e.g. 50 for 50 %).",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=4,
             )
         size = int(self.window_size_sec * sampling_rate_hz)
         step = size - int(self.overlap_percent / 100 * size)
