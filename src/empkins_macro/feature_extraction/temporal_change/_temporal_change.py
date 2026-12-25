@@ -17,8 +17,8 @@ def max_min(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def diff_head_tail(data: pd.DataFrame) -> pd.DataFrame:
-    """Calculate the difference of the mean of the first and last values for each row in a dataframe."""
-    out = data.iloc[:, 0:3].mean(axis=1) - data.iloc[:, -4:-1].mean(axis=1)
+    """Calculate the mean of the first 3 minus the mean of the last 3 values for each row in a dataframe."""
+    out = data.iloc[:, :3].mean(axis=1) - data.iloc[:, -3:].mean(axis=1)
     return out.to_frame(name="diff_head_tail")
 
 
@@ -53,7 +53,11 @@ def linefit_1d_half(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def _slope_helper(data: pd.DataFrame, degree: int | None = 1, half: bool | None = False) -> pd.DataFrame:
-    """Calculate the slope for all points in a dataframe (with the option to only use the first half of the values)."""
+    """Fit a polynomial to all points in a dataframe (with the option to only use the first half of the values).
+
+    The columns of the result are named ``a{N}``, where ``a{N}`` is the coefficient of ``x**N`` and ``x`` is the
+    position (0, 1, 2, ...) of the value within the row. Hence, ``a0`` is the intercept and ``a1`` the slope per step.
+    """
     n_windows = len(data.columns)
     if half:
         n_windows = int(np.ceil(n_windows / 2))
@@ -61,7 +65,8 @@ def _slope_helper(data: pd.DataFrame, degree: int | None = 1, half: bool | None 
     data = data.iloc[:, :n_windows]
     out = np.polynomial.polynomial.polyfit(x=np.arange(len(data.columns)), y=data.T, deg=degree)
     out = pd.DataFrame(out.T, index=data.index)
-    out.columns = [f"a{col}" for col in reversed(out.columns)]
+    # `np.polynomial.polynomial.polyfit` returns the coefficients in ascending order (column N -> x**N)
+    out.columns = [f"a{col}" for col in out.columns]
     out = out.add_prefix("linefit_") if degree == 1 else out.add_prefix(f"polyfit_{degree}d_")
 
     if half:
