@@ -81,7 +81,14 @@ def test_generic_parity_multiple_features(motion):
 
 EXPERT_CONFIG = {
     "euclidean_distance": {"body_part": ["a", "b"]},  # sampling_rate injected
-    "flexion": {"body_part": ["a"]},  # no sampling_rate parameter
+    "below_threshold": {  # injected, parameters set explicitly
+        "body_part": "a",
+        "data_format": "calc",
+        "channel": "vel",
+        "axis": "norm",
+        "threshold": 0.1,
+    },
+    "flexion": {"body_part": ["a"], "data_format": "global_pose", "channel": "pos_global", "axis": "norm"},
     "range_of_motion": {"body_part": "a"},  # no sampling_rate parameter
     "static_periods": [
         {"body_part": "a", "sampling_rate": 10, "window_sec": 1},  # sampling_rate in the parameter dict

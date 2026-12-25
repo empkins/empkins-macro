@@ -105,8 +105,8 @@ class MotionFeatureExtractor(Algorithm):
             raise ValueError(f"Unknown motion capture system: {system!r}. Supported: {get_args(MOTION_CAPTURE_SYSTEM)}")
 
         registry = self._registry()
-        # Shallow copy: the values are shared (bit-identical results, no memory-layout change); only the index of the copy
-        # is replaced, so the caller's data stay untouched.
+        # Shallow copy: the values are shared (bit-identical results, no memory-layout change); only the index of the
+        # copy is replaced, so the caller's data stay untouched.
         work = data.copy(deep=False)
         if isinstance(work.index, pd.DatetimeIndex):
             if len(work):
