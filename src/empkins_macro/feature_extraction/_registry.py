@@ -29,10 +29,10 @@ class FeatureSpec:
         Function from :mod:`empkins_macro.feature_extraction.base_functions` that computes the feature for the data of
         one body part and channel.
     label : str
-        Value of the index levels ``type`` and ``metric`` of the output. Ignored if ``aggregates`` is set.
+        Value of the index levels ``type`` and ``metric`` of the output. If ``aggregates`` is set, it is a prefix and
+        the output labels are ``<label>_<aggregate>``.
     aggregates : tuple of str
-        If not empty, the calculator is evaluated once per aggregate (passed as ``param``) and the output labels are
-        ``fft_aggregated_<aggregate>``.
+        If not empty, the calculator is evaluated once per aggregate (passed as ``param``).
 
     """
 
@@ -60,12 +60,10 @@ GENERIC_FEATURES: dict[str, FeatureSpec] = {
     "abs_energy": FeatureSpec(base_functions.abs_energy, "abs_energy"),
     "abs_energy_norm": FeatureSpec(base_functions.abs_energy_norm, "abs_energy"),
     "fft_aggregated": FeatureSpec(base_functions.fft_aggregated, "fft_aggregated", _FFT_AGGREGATES),
-    "fft_aggregated_nan_safe": FeatureSpec(
-        base_functions.fft_aggregated_nan_safe, "fft_aggregated_nan_safe", _FFT_AGGREGATES
-    ),
+    "fft_aggregated_nan_safe": FeatureSpec(base_functions.fft_aggregated_nan_safe, "fft_aggregated", _FFT_AGGREGATES),
     "fft_aggregated_norm": FeatureSpec(base_functions.fft_aggregated_norm, "fft_aggregated", _FFT_AGGREGATES),
     "fft_aggregated_norm_nan_safe": FeatureSpec(
-        base_functions.fft_aggregated_norm_nan_safe, "fft_aggregated_norm_nan_safe", _FFT_AGGREGATES
+        base_functions.fft_aggregated_norm_nan_safe, "fft_aggregated", _FFT_AGGREGATES
     ),
 }
 
@@ -92,7 +90,8 @@ def calculate_generic(
     param_dict : dict
         Maps channels to body parts or body-part groups.
     selection_cache : dict, optional
-        Cache for the validated column selection, see :func:`~empkins_macro.feature_extraction._utils._apply_func_per_group`.
+        Cache for the validated column selection, see
+        :func:`~empkins_macro.feature_extraction._utils._apply_func_per_group`.
     **kwargs
         Passed on to the group application, e.g. ``system``.
 
@@ -119,6 +118,6 @@ def calculate_generic(
         values = _apply_func_per_group(
             data, data_format, spec.calculator, param_dict, selection_cache=selection_cache, **options
         )
-        label = spec.label if aggregate is None else f"fft_aggregated_{aggregate}"
+        label = spec.label if aggregate is None else f"{spec.label}_{aggregate}"
         results.append(_sanitize_output(values, label, _INDEX_LEVELS, _INDEX_LEVELS_OUT))
     return pd.concat(results) if len(results) > 1 else results[0]

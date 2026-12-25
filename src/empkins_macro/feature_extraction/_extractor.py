@@ -128,31 +128,36 @@ class MotionFeatureExtractor(Algorithm):
             for entry in entries:
                 if not isinstance(entry, Mapping):
                     raise TypeError(f"Parameters for {name!r} must be mappings")
-                if self.feature_type == "generic":
-                    outputs.append(
-                        calculate_generic(name, work, system=system, selection_cache=selection_cache, **entry)
-                    )
-                else:
-                    outputs.append(
-                        registry[name](
-                            data=work,
-                            system=system,
-                            **self._with_sampling_rate(registry[name], name, entry, sampling_rate),
-                        )
-                    )
+                outputs.append(self._compute(registry, name, work, system, entry, sampling_rate, selection_cache))
 
         features = pd.concat({self.feature_type: pd.concat(outputs)}, names=["feature_type"]).sort_index()
         self.features_ = features
         return self
 
-    def _registry(self) -> Mapping[str, Callable[..., pd.DataFrame]]:
+    def _compute(
+        self,
+        registry: Mapping[str, Any],
+        name: str,
+        data: pd.DataFrame,
+        system: MOTION_CAPTURE_SYSTEM,
+        params: Mapping[str, Any],
+        sampling_rate: float | None,
+        selection_cache: dict[tuple, dict[tuple, tuple]],
+    ) -> pd.DataFrame:
+        """Compute one feature with one parameter dictionary through the generic registry or the expert functions."""
+        if self.feature_type == "generic":
+            return calculate_generic(name, data, system=system, selection_cache=selection_cache, **params)
+        func = registry[name]
+        return func(data=data, system=system, **self._with_sampling_rate(func, name, params, sampling_rate))
+
+    def _registry(self) -> Mapping[str, Any]:
         """Return the available features of the configured feature type by name.
 
         For generic features this is the central specification registry (the public functions are thin wrappers of
         it), for expert features the public functions of :mod:`empkins_macro.feature_extraction.body_posture_expert`.
         """
         if self.feature_type == "generic":
-            return GENERIC_FEATURES  # type: ignore[return-value]
+            return GENERIC_FEATURES
         from empkins_macro.feature_extraction import body_posture_expert as module
 
         return {name: getattr(module, name) for name in module.__all__}

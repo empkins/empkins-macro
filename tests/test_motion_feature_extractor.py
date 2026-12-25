@@ -1,5 +1,6 @@
 """``MotionFeatureExtractor`` orchestrates the existing feature functions without changing their results."""
 
+import importlib.util
 import inspect
 from copy import deepcopy
 from pathlib import Path
@@ -19,7 +20,8 @@ from empkins_macro.feature_extraction import (
     generic,
 )
 from empkins_macro.feature_extraction import body_posture_expert as expert
-from empkins_macro.feature_extraction._registry import calculate_generic
+from empkins_macro.feature_extraction import _utils
+from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, calculate_generic
 
 from ._threshold_cases import BELOW_CASES, BELOW_THRESHOLD, make_below_data
 
@@ -258,15 +260,27 @@ def test_wrappers_raise_value_error_for_unknown_system_and_feature(motion):
 
 # --- central feature registry -----------------------------------------------------------------------------------
 
+DATA_DIR = Path(__file__).parent / "data"
 REFERENCE_CONFIGS = {
     "single": {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis"]}},
     "ordered_groups": {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head", "Pelvis"], "pos": ["Head"]}},
 }
 
 
+def _reference_generator():
+    spec = importlib.util.spec_from_file_location("make_generic_reference", DATA_DIR / "make_generic_reference.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_motion_fixture_is_the_one_the_reference_was_generated_with(motion):
+    pd.testing.assert_frame_equal(motion, _reference_generator().make_motion(), check_exact=True)
+
+
 def _reference():
     """Output of the public generic functions before the registry existed, see ``tests/data``."""
-    path = Path(__file__).parent / "data" / "generic_reference.csv"
+    path = DATA_DIR / "generic_reference.csv"
     return pd.read_csv(path, float_precision="round_trip", index_col=list(range(7)))
 
 
@@ -278,20 +292,19 @@ def test_generic_output_is_bit_identical_to_pre_registry_reference(feature, moti
         public = getattr(generic, feature)(data=motion, system="xsens", **config)
         extracted = MotionFeatureExtractor(feature_dict={feature: config}).extract(motion, system="xsens").features_
         pd.testing.assert_frame_equal(public, expected, check_exact=True, check_dtype=False)
+        pd.testing.assert_series_equal(
+            public.dtypes, _direct(generic, "generic", motion, {feature: config}).dtypes, check_exact=True
+        )
         pd.testing.assert_frame_equal(
             extracted.droplevel("feature_type").sort_index(), expected.sort_index(), check_exact=True, check_dtype=False
         )
 
 
 def test_registry_covers_exactly_the_public_generic_features():
-    from empkins_macro.feature_extraction._registry import GENERIC_FEATURES
-
     assert sorted(GENERIC_FEATURES) == sorted(generic.__all__)
 
 
 def test_calculate_generic_unknown_feature_raises_value_error(motion):
-    from empkins_macro.feature_extraction._registry import calculate_generic
-
     with pytest.raises(ValueError, match="Unknown generic feature: 'nope'"):
         calculate_generic("nope", motion, "mvnx_segment", {"pos": ["Pelvis"]}, system="xsens")
 
@@ -314,8 +327,6 @@ def test_unknown_data_format_raises_value_error(motion):
 
 
 def test_selection_is_validated_once_per_run_for_identical_parameters(motion):
-    from empkins_macro.feature_extraction import _utils
-
     params = {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis", "Head"]}}
     other = {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head"]}}
     with patch.object(_utils, "_sanitize_multicolumn_input", wraps=_utils._sanitize_multicolumn_input) as select:
