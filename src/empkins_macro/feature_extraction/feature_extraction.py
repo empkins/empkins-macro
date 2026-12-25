@@ -39,52 +39,84 @@ def extract_generic_features(
     feature_dict: dict[str, dict[str, Any] | Sequence[dict[str, Any]]],
     system: MOTION_CAPTURE_SYSTEM,
 ) -> pd.DataFrame:
-    from empkins_macro.feature_extraction import generic
+    """Extract generic features.
 
-    if isinstance(data.index, pd.DatetimeIndex):
-        data.index -= data.index[0]
-        data.index = data.index.total_seconds()
+    Thin wrapper around :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`.
 
-    feature_funcs = dict(getmembers(generic, isfunction))
-    feature_funcs = {key: val for key, val in feature_funcs.items() if not str(key).startswith("_")}
-    result_list = []
-    for feature_name, param_list in feature_dict.items():
-        assert feature_name in feature_funcs, f"Function {feature_name} not found!"
-        if isinstance(param_list, dict):
-            param_list = [param_list]
-        for param_dict in param_list:
-            result_list.append(feature_funcs[feature_name](data=data, system=system, **param_dict))
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion capture data. It is not modified.
+    feature_dict : dict
+        Feature name -> parameter dict (or list of parameter dicts). It is not modified.
+    system : str
+        Motion capture system.
 
-    result_data = pd.concat(result_list)
-    result_data = pd.concat({"generic": result_data}, names=["feature_type"])
-    result_data = result_data.sort_index()
-    return result_data
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Features of all requested functions.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is not a DataFrame or an entry of ``feature_dict`` is not a mapping.
+    ValueError
+        If ``feature_dict`` is empty, a feature name or ``system`` is unknown.
+
+    """
+    from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
+
+    return (
+        MotionFeatureExtractor(feature_dict=feature_dict, feature_type="generic").extract(data, system=system).features_
+    )
 
 
 def extract_expert_features(
-    data: pd.DataFrame, feature_dict: dict[str, dict[str, Any]], system: MOTION_CAPTURE_SYSTEM
+    data: pd.DataFrame,
+    feature_dict: dict[str, dict[str, Any]],
+    system: MOTION_CAPTURE_SYSTEM,
+    sampling_rate: float | None = None,
 ) -> pd.DataFrame:
-    import empkins_macro.feature_extraction.body_posture_expert as expert
+    """Extract expert (body posture) features.
 
-    if isinstance(data.index, pd.DatetimeIndex):
-        data.index -= data.index[0]
-        data.index = data.index.total_seconds()
+    Thin wrapper around :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`.
 
-    feature_funcs = dict(getmembers(expert, isfunction))
-    feature_funcs = {key: val for key, val in feature_funcs.items() if not str(key).startswith("_")}
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion capture data. It is not modified.
+    feature_dict : dict
+        Feature name -> parameter dict (or list of parameter dicts). It is not modified.
+    system : str
+        Motion capture system.
+    sampling_rate : float, optional
+        Sampling rate of ``data`` in Hz. Passed to every feature function that has a ``sampling_rate`` parameter
+        (``static_periods``, ``below_threshold``, ``euclidean_distance``) unless the parameter dict of the feature
+        contains it already. There is no default: if neither this argument nor the parameter dict provides it for
+        such a feature, a ``TypeError`` is raised. If both are given and differ, a ``ValueError`` is raised.
 
-    result_list = []
-    for feature_name, param_list in feature_dict.items():
-        assert feature_name in feature_funcs, f"Function {feature_name} not found!"
-        if isinstance(param_list, dict):
-            param_list = [param_list]
-        for param_dict in param_list:
-            result_list.append(feature_funcs[feature_name](data=data, system=system, **param_dict))
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Features of all requested functions.
 
-    result_data = pd.concat(result_list)
-    result_data = pd.concat({"expert": result_data}, names=["feature_type"])
-    result_data = result_data.sort_index()
-    return result_data
+    Raises
+    ------
+    TypeError
+        If ``data`` is not a DataFrame or an entry of ``feature_dict`` is not a mapping.
+    ValueError
+        If ``feature_dict`` is empty, a feature name or ``system`` is unknown, or the sampling rates conflict.
+
+    Examples
+    --------
+    >>> extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)  # doctest: +SKIP
+
+    """
+    from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
+
+    extractor = MotionFeatureExtractor(feature_dict=feature_dict, feature_type="expert")
+    return extractor.extract(data, system=system, sampling_rate=sampling_rate).features_
 
 
 def extract_spatio_temporal_features(

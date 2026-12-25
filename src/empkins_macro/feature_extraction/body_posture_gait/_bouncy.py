@@ -3,7 +3,7 @@ from typing import Any
 import pandas as pd
 
 from empkins_macro.feature_extraction._utils import _apply_func_per_group, _sanitize_output
-from empkins_macro.feature_extraction.generic._generic import _INDEX_LEVELS, _INDEX_LEVELS_OUT
+from empkins_macro.feature_extraction._registry import _INDEX_LEVELS, _INDEX_LEVELS_OUT
 
 
 def torso_bounce(data: pd.DataFrame, data_format: str, param_dict: dict[str, Any]) -> pd.DataFrame:

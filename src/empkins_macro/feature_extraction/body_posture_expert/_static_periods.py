@@ -3,12 +3,14 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 from biopsykit.signals.imu.static_moment_detection import find_static_moments
+from biopsykit.utils.array_handling import bool_array_to_start_end_array
 
 from empkins_macro.feature_extraction._utils import _extract_body_part
 from empkins_macro.feature_extraction.body_posture_expert._utils import (
     _INDEX_LEVELS,
     _INDEX_LEVELS_OUT,
     compute_params_from_start_end_time_array,
+    start_end_array_indices_to_time,
 )
 from empkins_macro.utils._types import str_t
 
@@ -44,25 +46,12 @@ def static_periods(
         threshold,
     )
 
-    out = compute_params_from_start_end_time_array(static_periods_start_end, data)
+    out = compute_params_from_start_end_time_array(static_periods_start_end, data, sampling_rate)
     out = {(body_part_name, name, channel, axis): out}
     out = pd.concat(out, names=_INDEX_LEVELS)
     out = out.reorder_levels(_INDEX_LEVELS_OUT)
 
     return pd.DataFrame(out, columns=["data"])
-
-
-def _to_inclusive_ends(sp_arr: pd.DataFrame) -> pd.DataFrame:
-    """Convert BioPsyKit's static regions ``[start, end)`` (exclusive end, >= 0.15) to inclusive ends.
-
-    Up to BioPsyKit 0.14 ``find_static_moments`` returned inclusive ends; the downstream code of this module relies on
-    that convention. Converting here keeps the results identical to the previous behavior.
-    """
-    if len(sp_arr) == 0:
-        return pd.DataFrame(columns=["start", "end"])
-    sp_arr = sp_arr.astype(int)
-    sp_arr["end"] -= 1
-    return sp_arr
 
 
 def _static_periods_per_body_part(
@@ -75,8 +64,9 @@ def _static_periods_per_body_part(
     overlap_percent: float,
     threshold: float,
 ) -> pd.DataFrame:
-    sp_list = []
-
+    # find_static_moments (BioPsyKit >= 0.15) returns half-open regions [start, end); combine all body parts as a
+    # mask AND and convert the common regions to times.
+    mask = np.ones(len(data), dtype=bool)
     for part in body_part:
         data_slice = data.loc[:, pd.IndexSlice[data_format, [part], channel, :]]
         sp_arr = find_static_moments(
@@ -86,28 +76,10 @@ def _static_periods_per_body_part(
             sampling_rate=sampling_rate,
             threshold=threshold,
         )
-        sp_list.append(_to_inclusive_ends(sp_arr))
+        part_mask = np.zeros(len(data), dtype=bool)
+        for start, end in sp_arr[["start", "end"]].to_numpy(dtype=int):
+            part_mask[start:end] = True
+        mask &= part_mask
 
-    if len(body_part) > 1:
-        sp_list = [
-            sp.apply(lambda df: np.arange(df["start"], df["end"]), axis=1).explode(["start", "end"]) for sp in sp_list
-        ]
-        intersec_arr = sp_list[0]
-
-        for sp in sp_list:
-            intersec_arr = np.intersect1d(intersec_arr, sp)
-        split_idx = np.where(np.ediff1d(intersec_arr) != 1)[0] + 1
-        sp_arr = np.split(intersec_arr, split_idx)
-
-        if np.sum([len(sp) for sp in sp_arr]) == 0:
-            return pd.DataFrame(columns=["start", "end"])
-
-        sp_arr = [(s[0], s[-1]) for s in sp_arr]
-        sp_arr = pd.DataFrame(sp_arr, columns=["start", "end"])
-
-    else:
-        sp_arr = sp_list[0]
-
-    if len(sp_arr) == 0:
-        return pd.DataFrame(columns=["start", "end"])
-    return pd.DataFrame({key: data.index[sp_arr[key]] for key in ["start", "end"]})
+    bounds = bool_array_to_start_end_array(mask)
+    return start_end_array_indices_to_time(data, bounds, sampling_rate)
