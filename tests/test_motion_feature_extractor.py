@@ -1,9 +1,9 @@
 """``MotionFeatureExtractor`` orchestrates the existing feature functions without changing their results."""
 
 import inspect
-from unittest.mock import patch
 from copy import deepcopy
 from typing import get_args
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -45,38 +45,97 @@ def expert_data():
     return make_below_data(BELOW_CASES["multi_overlapping"])
 
 
+def _direct(module, feature_type, data, feature_dict, system="xsens", sampling_rate=None):
+    """Assemble the expected result by calling the feature functions directly, in dictionary order."""
+    frames = []
+    for name, params in deepcopy(feature_dict).items():
+        for entry in [params] if isinstance(params, dict) else params:
+            if sampling_rate is not None and "sampling_rate" in inspect.signature(getattr(module, name)).parameters:
+                entry.setdefault("sampling_rate", sampling_rate)
+            frames.append(getattr(module, name)(data=data, system=system, **entry))
+    return pd.concat({feature_type: pd.concat(frames)}, names=["feature_type"]).sort_index()
+
+
+def _assert_identical(actual, expected):
+    pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+
+
 @pytest.mark.parametrize("feature", generic.__all__)
-def test_every_generic_feature_matches_direct_call(feature, motion):
-    params = {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis"]}}
-    expected = getattr(generic, feature)(motion.copy(), system="xsens", **deepcopy(params))
-    expected = pd.concat({"generic": expected}, names=["feature_type"]).sort_index()
-    result = MotionFeatureExtractor(feature_dict={feature: params}).extract(motion, system="xsens")
-    pd.testing.assert_frame_equal(result.features_, expected)
+def test_every_generic_feature_is_identical_to_direct_call(feature, motion):
+    config = {feature: {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis"]}}}
+    original = motion.copy(deep=True)
+    expected = _direct(generic, "generic", motion, config)
+    result = MotionFeatureExtractor(feature_dict=config).extract(motion, system="xsens")
+    _assert_identical(result.features_, expected)
+    pd.testing.assert_frame_equal(motion, original, check_exact=True)
 
 
-def test_generic_parity_with_extract_generic_features(motion):
-    expected = extract_generic_features(motion.copy(), deepcopy(GENERIC_CONFIG), "xsens")
+def test_generic_parity_multiple_features(motion):
+    original = motion.copy(deep=True)
+    expected = _direct(generic, "generic", motion, GENERIC_CONFIG)
     result = MotionFeatureExtractor(feature_dict=GENERIC_CONFIG).extract(motion, system="xsens").features_
-    pd.testing.assert_frame_equal(result, expected)
+    _assert_identical(result, expected)
+    _assert_identical(extract_generic_features(motion, deepcopy(GENERIC_CONFIG), "xsens"), expected)
+    pd.testing.assert_frame_equal(motion, original, check_exact=True)
 
 
-def test_expert_parity_with_direct_function_calls(expert_data):
-    config = {
-        "below_threshold": [{"body_part": "a", "threshold": BELOW_THRESHOLD}, {"body_part": ["a", "b"]}],
-    }
-    expected = []
-    for params in config["below_threshold"]:
-        expected.append(expert.below_threshold(data=expert_data.copy(), system="xsens", sampling_rate=10, **params))
-    expected = pd.concat({"expert": pd.concat(expected)}, names=["feature_type"]).sort_index()
+EXPERT_CONFIG = {
+    "euclidean_distance": {"body_part": ["a", "b"]},  # sampling_rate injected
+    "flexion": {"body_part": ["a"]},  # no sampling_rate parameter
+    "range_of_motion": {"body_part": "a"},  # no sampling_rate parameter
+    "static_periods": [
+        {"body_part": "a", "sampling_rate": 10, "window_sec": 1},  # sampling_rate in the parameter dict
+        {"body_part": ["a", "b"]},  # injected
+    ],
+}
 
-    sub = {"below_threshold": config["below_threshold"]}
-    original = deepcopy(sub)
-    result = MotionFeatureExtractor(feature_dict=sub, feature_type="expert")
-    result = result.extract(expert_data, system="xsens", sampling_rate=10).features_
-    pd.testing.assert_frame_equal(result, expected)
-    wrapper = extract_expert_features(expert_data.copy(), deepcopy(sub), "xsens", sampling_rate=10)
-    pd.testing.assert_frame_equal(wrapper, expected)
-    assert sub == original
+
+@pytest.fixture
+def expert_multi_data():
+    rng = np.random.default_rng(3)
+    n = 100
+    index = pd.Index(np.arange(n) / 10, name="t")
+    cols = [("calc", p, "vel", ax) for p in "ab" for ax in "xyz"]
+    cols += [("global_pose", p, "pos_global", ax) for p in "ab" for ax in ["x", "y", "z", "norm"]]
+    names = ["data_format", "body_part", "channel", "axis"]
+    df = pd.DataFrame(
+        rng.normal(size=(n, len(cols))), index=index, columns=pd.MultiIndex.from_tuples(cols, names=names)
+    )
+    df.loc[20:50, [("calc", "a", "vel", ax) for ax in "xyz"]] = 0.0
+    df.loc[:, ("global_pose", "b", "pos_global", "x")] += np.linspace(0, 100, n)
+    return df.sort_index(axis=1)
+
+
+def test_expert_parity_multiple_features(expert_multi_data):
+    data = expert_multi_data
+    original = data.copy(deep=True)
+    expected = _direct(expert, "expert", data, EXPERT_CONFIG, sampling_rate=10)
+    config = deepcopy(EXPERT_CONFIG)
+    result = MotionFeatureExtractor(feature_dict=config, feature_type="expert")
+    result = result.extract(data, system="xsens", sampling_rate=10).features_
+    _assert_identical(result, expected)
+    assert config == EXPERT_CONFIG
+    wrapper = extract_expert_features(data, deepcopy(EXPERT_CONFIG), "xsens", sampling_rate=10)
+    _assert_identical(wrapper, expected)
+    pd.testing.assert_frame_equal(data, original, check_exact=True)
+
+
+def test_expert_missing_sampling_rate_raises(expert_multi_data):
+    algo = MotionFeatureExtractor(feature_dict={"euclidean_distance": {"body_part": ["a", "b"]}}, feature_type="expert")
+    with pytest.raises(TypeError, match="sampling_rate"):
+        algo.extract(expert_multi_data, system="xsens")
+
+
+def test_datetime_index_input_is_unchanged_and_converted_internally(motion):
+    motion.index = pd.date_range("2026-01-01", periods=len(motion), freq="20ms", name="t")
+    original = motion.copy(deep=True)
+    config = {"mean": GENERIC_CONFIG["mean"][0]}
+    result = MotionFeatureExtractor(feature_dict=config).extract(motion, system="xsens").features_
+    pd.testing.assert_frame_equal(motion, original, check_exact=True)
+    assert isinstance(motion.index, pd.DatetimeIndex)
+    seconds = motion.copy(deep=False)
+    seconds.index = pd.Index(np.arange(len(motion)) * 0.02, name="t")
+    _assert_identical(result, _direct(generic, "generic", seconds, config))
 
 
 @pytest.mark.parametrize("system", get_args(MOTION_CAPTURE_SYSTEM))
@@ -177,3 +236,12 @@ def test_wrappers_do_not_modify_input(motion):
     extract_generic_features(motion, config, "xsens")
     pd.testing.assert_frame_equal(original, motion)
     assert config == GENERIC_CONFIG
+
+
+def test_wrappers_raise_value_error_for_unknown_system_and_feature(motion):
+    with pytest.raises(ValueError, match="Unknown motion capture system"):
+        extract_generic_features(motion, deepcopy(GENERIC_CONFIG), "vicon")
+    with pytest.raises(ValueError, match="Unknown expert feature"):
+        extract_expert_features(motion, {"nope": {}}, "xsens", sampling_rate=10)
+    with pytest.raises(ValueError, match="Unknown generic feature"):
+        extract_generic_features(motion, {"nope": {}}, "xsens")
