@@ -49,6 +49,9 @@ that private base).
   at 60 Hz, do not warn). Input data are never modified. Rounded or jittered timestamps (the MVNX reader gives integer
   milliseconds / 1000, which is not a regular grid at 60, 120 or 240 Hz) are supported: the stride event times are
   converted to sample positions by their position in the time index, not by `time * sampling_rate`.
+  Dropped frames are not repaired: `calc_spatio_temporal_features` (and `extract`) issue a `UserWarning` if the index
+  has a gap larger than 1.5 sample periods, because the position-based `gait_velocity` and `cadence` are biased then
+  (e.g. +11 % if every 10th frame is missing); interpolate missing frames first.
 - Orientation columns named `x`, `y`, `z`, `w` are selected by name; unnamed columns (`q0` ... `q3` of the MVNX reader)
   are read positionally as `xyzw` (as before) or as `wxyz` with `quaternion_order="wxyz"`.
 - The `print` of the stride count was removed.

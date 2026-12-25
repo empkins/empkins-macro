@@ -15,7 +15,7 @@ from tpcp import make_action_safe
 from typing_extensions import Self
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
 from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw
-from empkins_macro.feature_extraction._time_index import warn_if_rate_mismatch
+from empkins_macro.feature_extraction._time_index import warn_if_index_gaps, warn_if_rate_mismatch
 
 
 class StrideDetection(_AlgorithmWithResults):
@@ -176,7 +176,9 @@ class StrideDetection(_AlgorithmWithResults):
         Returns
         -------
         Self
-            The instance with ``features_`` (empty if a foot has no stride).
+            The instance with ``features_`` (empty if a foot has no stride). A ``UserWarning`` is issued if the time
+            index has gaps (largest step > 1.5 sample periods): ``gait_velocity`` and ``cadence`` are derived from
+            sample counts and would be biased.
 
         Raises
         ------
@@ -190,6 +192,7 @@ class StrideDetection(_AlgorithmWithResults):
         sampling_rate = self.sampling_rate_hz_ if sampling_rate_hz is None else sampling_rate_hz
         if not np.isfinite(sampling_rate) or sampling_rate <= 0:
             raise ValueError("sampling_rate_hz must be finite and positive")
+        warn_if_index_gaps(self.data_.index, sampling_rate)
         try:
             self.features_ = self._spatio_temporal_features(sampling_rate)
         except Exception:

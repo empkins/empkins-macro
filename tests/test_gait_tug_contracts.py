@@ -394,3 +394,36 @@ def test_numpy_integer_smoothing_window_is_accepted_but_bool_is_not():
 def test_high_level_gait_validates_feature_names_even_without_strides():
     with pytest.raises(ValueError, match="Unknown feature"):
         extract_spatio_temporal_features(synthetic_motion(walking=False), {"nope": {}}, sampling_rate_hz=60)
+
+
+def test_dropped_frames_warn_about_biased_gait_parameters():
+    data = synthetic_motion()
+    gappy = data.drop(data.index[9::10])  # every 10th frame missing
+    with pytest.warns(UserWarning, match="gaps") as record:
+        StrideDetection().extract(gappy, sampling_rate_hz=60)
+    assert [w.filename for w in record if "gaps" in str(w.message)] == [__file__]
+    with pytest.warns(UserWarning, match="gaps"):
+        extract_spatio_temporal_features(gappy, sampling_rate_hz=60)
+
+
+def test_exact_and_rounded_grids_do_not_warn_about_gaps(recwarn):
+    data = synthetic_motion(period=1.07)
+    StrideDetection().extract(data, sampling_rate_hz=60)
+    StrideDetection().extract(_rounded_ms(data), sampling_rate_hz=60)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+@pytest.mark.parametrize("rate", [60, 120, 240])
+def test_rounded_index_features_equal_exact_grid_features(rate):
+    exact = synthetic_motion(count=15 * rate, fs=rate, period=1.07)
+    rounded = StrideDetection().extract(_rounded_ms(exact), sampling_rate_hz=rate).features_
+    reference = StrideDetection().extract(exact, sampling_rate_hz=rate).features_
+    assert rounded.shape == reference.shape
+    temporal = reference.columns.get_level_values("body_part") == "TemporalFeatures"
+    assert temporal.any()
+    # spatial parameters only depend on the sample positions: identical
+    np.testing.assert_array_equal(rounded.loc[:, ~temporal].to_numpy(), reference.loc[:, ~temporal].to_numpy())
+    # temporal parameters are differences of timestamps rounded to 1 ms
+    np.testing.assert_allclose(
+        rounded.loc[:, temporal].to_numpy(), reference.loc[:, temporal].to_numpy(), rtol=0, atol=1e-3
+    )

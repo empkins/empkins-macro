@@ -18,7 +18,7 @@ def synthetic_motion(
     vertical_velocity: float = 0.0,
     period: float = 1.0,
 ) -> pd.DataFrame:
-    """Walk along x with alternating feet (``period`` seconds per stride, default 1 s); the feet stand still during ``pause`` (seconds)."""
+    """Walk along x with alternating feet (``period`` s per stride); the feet stand still during ``pause`` (s)."""
     t = np.arange(count) / fs
     envelope = np.ones(count)
     if pause is not None:
