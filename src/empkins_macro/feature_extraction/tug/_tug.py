@@ -1,5 +1,7 @@
 """Timed-up-and-go (TUG) features of Xsens (MVNX) data as a tpcp algorithm."""
 
+import numbers
+
 import numpy as np
 import pandas as pd
 
@@ -116,7 +118,8 @@ class TUG(_AlgorithmWithResults):
         if not np.isfinite(sampling_rate_hz) or sampling_rate_hz <= 0:
             raise ValueError("sampling_rate_hz must be finite and positive")
         if (
-            not isinstance(self.smoothing_window_samples, int)
+            not isinstance(self.smoothing_window_samples, numbers.Integral)
+            or isinstance(self.smoothing_window_samples, bool)
             or self.smoothing_window_samples < 1
             or self.movement_threshold < 0
             or self.stride_threshold_m < 0

@@ -16,13 +16,14 @@ def synthetic_motion(
     pause: tuple[float, float] | None = None,
     quat_axes: tuple[str, str, str, str] = LEGACY_QUAT,
     vertical_velocity: float = 0.0,
+    period: float = 1.0,
 ) -> pd.DataFrame:
-    """Walk along x with alternating feet (1 s stride period); the feet stand still during ``pause`` (seconds)."""
+    """Walk along x with alternating feet (``period`` seconds per stride, default 1 s); the feet stand still during ``pause`` (seconds)."""
     t = np.arange(count) / fs
     envelope = np.ones(count)
     if pause is not None:
         envelope[(t >= pause[0]) & (t < pause[1])] = 0.0
-    phase = np.sin(2 * np.pi * t) * envelope
+    phase = np.sin(2 * np.pi * t / period) * envelope
     data = {}
     for part in PARTS:
         direction = -1 if part == "RightFoot" else 1
@@ -56,6 +57,7 @@ def tug_with_still_start() -> pd.DataFrame:
 GAIT_CASES = {
     "single_bout": lambda: (synthetic_motion(), 60),
     "single_bout_100hz": lambda: (synthetic_motion(count=1000, fs=100), 100),
+    "period_1p07": lambda: (synthetic_motion(count=900, period=1.07), 60),
     "two_bouts": lambda: (synthetic_motion(count=1200, pause=(7.0, 9.0)), 60),
 }
 TUG_CASES = {

@@ -1,11 +1,30 @@
 """Plausibility check of the sampling rate against a time index."""
 
+import sys
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import tpcp
 
 __all__ = ["warn_if_rate_mismatch"]
+
+_INTERNAL_DIRS = (str(Path(__file__).resolve().parents[1]), str(Path(tpcp.__file__).resolve().parent))
+
+
+def _caller_stacklevel() -> int:
+    """Stack level (for :func:`warnings.warn` called by the caller of this function) of the first outside frame.
+
+    Frames of ``empkins_macro`` and ``tpcp`` (action wrappers) are skipped, so that the warning points to user code.
+    ``skip_file_prefixes`` of :func:`warnings.warn` needs Python 3.12.
+    """
+    frame = sys._getframe(2)  # the caller of the function that warns
+    level = 2
+    while frame is not None and str(Path(frame.f_code.co_filename).resolve()).startswith(_INTERNAL_DIRS):
+        frame = frame.f_back
+        level += 1
+    return level
 
 
 def warn_if_rate_mismatch(data: pd.DataFrame, sampling_rate_hz: float) -> None:
@@ -30,5 +49,5 @@ def warn_if_rate_mismatch(data: pd.DataFrame, sampling_rate_hz: float) -> None:
             f"sampling_rate_hz ({sampling_rate_hz:g} Hz, i.e. {expected:.6g} s). Times are converted with the given "
             "sampling_rate_hz.",
             UserWarning,
-            stacklevel=4,
+            stacklevel=_caller_stacklevel(),
         )

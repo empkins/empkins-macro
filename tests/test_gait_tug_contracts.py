@@ -344,17 +344,53 @@ def test_rounded_millisecond_timestamps_do_not_warn(recwarn):
     assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
 
 
-def test_jittered_timestamps_cannot_get_gait_parameters_with_a_clear_error():
-    data = synthetic_motion()
+@pytest.mark.parametrize("rate", [60, 120, 240])
+def test_millisecond_rounded_index_and_non_commensurable_period_give_plausible_features(rate, recwarn):
+    """Real MVNX data: index = integer ms / 1000, stride period not a whole number of milliseconds or samples."""
+    data = _rounded_ms(synthetic_motion(count=15 * rate, fs=rate, period=1.07))
+    algo = StrideDetection().extract(data, sampling_rate_hz=rate)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+    for side in ("left", "right"):
+        assert len(algo.stride_events_[side]) >= 10
+    stride_time = algo.features_[("gait_features", "TemporalFeatures", "stride_time", "0")]
+    np.testing.assert_allclose(stride_time.to_numpy(), 1.07, atol=1 / rate + 0.0025)  # events lie on samples
+    assert abs(stride_time.mean() - 1.07) < 0.01
+    assert np.isfinite(algo.features_[("gait_features", "SpatialFeatures", "stride_length", "0")]).all()
+    features, _ = extract_spatio_temporal_features(data, sampling_rate_hz=rate)
+    assert not features.empty
+
+
+def test_jittered_timestamps_run_without_warning():
+    data = synthetic_motion(period=1.07)
     jitter = 0.0007 * ((np.arange(len(data)) * 7) % 5 - 2)  # deterministic, +-1.4 ms, index stays increasing
     data.index = pd.Index(data.index.to_numpy() + jitter, name="t")
     with warnings.catch_warnings():
-        warnings.simplefilter("error")  # jitter must not warn
-        algo = StrideDetection().detect(data, sampling_rate_hz=60)
-    assert not algo.stride_events_["left"].empty
-    with pytest.raises(ValueError, match="integer multiples of the sample period"):
-        algo.calc_spatio_temporal_features()
-    assert not hasattr(algo, "features_")
-    assert get_results(StrideDetection()) == {}
-    with pytest.raises(ValueError, match="integer multiples"):
-        StrideDetection().extract(data, sampling_rate_hz=60)
+        warnings.simplefilter("error")
+        algo = StrideDetection().extract(data, sampling_rate_hz=60)
+    assert len(algo.stride_events_["left"]) >= 6
+
+
+def test_rate_mismatch_warning_points_to_the_caller():
+    data = synthetic_motion()
+    for call in (
+        lambda: StrideDetection().detect(data, sampling_rate_hz=100),
+        lambda: TUG().extract(data, sampling_rate_hz=100),
+        lambda: extract_tug_features(data, sampling_rate_hz=100),
+    ):
+        with pytest.warns(UserWarning, match="sample spacing") as record:
+            try:
+                call()
+            except ValueError:
+                pass
+        assert record[0].filename == __file__
+
+
+def test_numpy_integer_smoothing_window_is_accepted_but_bool_is_not():
+    TUG(smoothing_window_samples=np.int64(1)).extract(synthetic_motion(), sampling_rate_hz=60)
+    with pytest.raises(ValueError, match="Invalid TUG"):
+        TUG(smoothing_window_samples=True).extract(synthetic_motion(), sampling_rate_hz=60)
+
+
+def test_high_level_gait_validates_feature_names_even_without_strides():
+    with pytest.raises(ValueError, match="Unknown feature"):
+        extract_spatio_temporal_features(synthetic_motion(walking=False), {"nope": {}}, sampling_rate_hz=60)

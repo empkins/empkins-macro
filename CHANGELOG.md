@@ -32,8 +32,9 @@ that private base).
 
 - `StrideDetection(turning_threshold_deg=5.0, max_stride_time_sec=2.0, event_distance_m=0.4,
   event_prominence_m=0.2, quaternion_order="xyzw")` with actions `detect(data, *, sampling_rate_hz)`,
-  `calc_spatio_temporal_features(sampling_rate_hz=None)` (default: rate of `detect`; the old parameter `sampling_rate` was renamed) and `extract(data, *,
-  sampling_rate_hz)` (both). Results: `data_`, `sampling_rate_hz_`, `stride_events_`, `walking_bouts_`, `features_`.
+  `calc_spatio_temporal_features(sampling_rate_hz=None)` (default: rate of `detect`; the old parameter `sampling_rate`
+  was renamed) and `extract(data, *, sampling_rate_hz)` (both).
+  Results: `data_`, `sampling_rate_hz_`, `stride_events_`, `walking_bouts_`, `features_`.
 - `TUG(movement_threshold=0.05, smoothing_window_samples=20, stride_threshold_m=0.4, quaternion_order="xyzw")` with
   `extract(data, *, sampling_rate_hz)` and `extract_tug_features()`. Results: `data_`, `sampling_rate_hz_`, `start_`,
   `end_`, `features_`. `TUG` is exported from `empkins_macro.feature_extraction.tug`.
@@ -45,9 +46,9 @@ that private base).
   converted to seconds since the first sample), valid thresholds. The time index is **not** required to be uniform:
   a `UserWarning` is issued only if the sample spacing deviates by more than 1 % from `1 / sampling_rate_hz`
   (median, as for the expert features, **and** mean spacing, so that timestamps rounded to milliseconds, e.g. 16/17 ms
-  at 60 Hz, do not warn). Input data are never modified. Jittered or rounded timestamps run through `detect` and TUG;
-  `calc_spatio_temporal_features` raises a clear `ValueError` if the stride event times are not integer multiples of
-  the sample period, because gaitmap needs integer sample positions there.
+  at 60 Hz, do not warn). Input data are never modified. Rounded or jittered timestamps (the MVNX reader gives integer
+  milliseconds / 1000, which is not a regular grid at 60, 120 or 240 Hz) are supported: the stride event times are
+  converted to sample positions by their position in the time index, not by `time * sampling_rate`.
 - Orientation columns named `x`, `y`, `z`, `w` are selected by name; unnamed columns (`q0` ... `q3` of the MVNX reader)
   are read positionally as `xyzw` (as before) or as `wxyz` with `quaternion_order="wxyz"`.
 - The `print` of the stride count was removed.
@@ -71,7 +72,8 @@ Result changes (verified against main 271fbd5 on synthetic, deterministic data w
   `pd.concat` (same semantics: `loc[start:end]` is inclusive; no sequences give an empty frame). With `append`
   restored, all gait features, stride events (`start`, `end`, `tc`, `ic`, `min_vel`, `pre_ic`) and the TUG features,
   `start` and `end` of the new code are **identical to main (max. absolute and relative deviation 0.0)** for the
-  single-bout (60 and 100 Hz), two-bout and two TUG cases (`tests/test_gait_tug_parity.py`).
+  single-bout (60 and 100 Hz), two-bout and two TUG cases (and, for the stride events, the 1.07 s case); see
+  `tests/test_gait_tug_parity.py`.
 - Only deviation of the values: the `end` of the last of several walking bouts was `NaN` on main under pandas 2
   (`sequ.iloc[-1]["end"] = ...` is a no-op chained assignment). Now it is the end of the last stride (two-bout case,
   left/right: `NaN` -> 19.25 s / 18.75 s). `features_` does not depend on the bouts and is unaffected.
@@ -79,8 +81,14 @@ Result changes (verified against main 271fbd5 on synthetic, deterministic data w
   frame with the usual index/column names and the high-level function returns an empty frame.
 - TUG without movement: main raised a numpy `argmax` error; now `ValueError: No TUG movement interval detected`. Missing
   standing transition or fewer than two step peaks raise a clear `ValueError` (main: `IndexError`).
-- Event times that are integer samples up to floating point noise (< 1e-6 samples, e.g. nanosecond timestamps) are
-  snapped before they are passed to gaitmap (otherwise its `Int64` cast fails); other non-integer values raise a clear `ValueError` (main: obscure cast error).
+- Sample positions for gaitmap: main passed `time * sampling_rate` as event samples, and gaitmap casts `ic - start` to
+  `Int64`. On a time index that is not exactly `k / sampling_rate` (millisecond-rounded timestamps, nanosecond
+  datetimes, a stride period that is not a whole number of samples such as 1.07 s) that cast raised `TypeError:
+  cannot safely cast non-equivalent object to int64` in `calc_spatio_temporal_features`. All event times are labels of
+  the time index, so they are now converted by index position. On an exact grid starting at 0 the positions are
+  identical to `time * sampling_rate`, so the results above are unchanged. The synthetic case with a 1.07 s stride
+  period is stored in the reference as well: main crashes in the feature calculation there, its stride events are
+  reproduced exactly and the stride times are within one sample of 1.07 s.
 
 Fixed:
 
@@ -89,8 +97,8 @@ Fixed:
   `system` (default `"xsens"`), is exported, and returns the mean vertical (`z`) velocity per body part and channel
   (before: a mis-indexed `data["T8"]["vel"]["z"]`; the feature name is now `torso_bounce`, not `abs_max`).
 
-Not changed: all COP code and results (`path_length_mm`, parity tests and `cop_main_reference.json` untouched);
-`MotionFeatureExtractor`, `extract_generic_features` and `extract_expert_features`.
+Not changed: all COP code, tests and results (`path_length_mm`, `cop_main_reference.json`); `MotionFeatureExtractor`,
+`extract_generic_features` and `extract_expert_features`.
 
 ### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
 

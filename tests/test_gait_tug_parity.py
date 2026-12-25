@@ -37,7 +37,12 @@ def test_gait_features_and_events_match_main(name):
     data, rate = GAIT_CASES[name]()
     algo = StrideDetection().extract(data, sampling_rate_hz=rate)
     ref = REF["gait"][name]
-    _assert_matches(algo.features_, ref["features"])
+    if "features" in ref:
+        _assert_matches(algo.features_, ref["features"])
+    else:  # main crashes in gaitmap (non-integer event samples); the stride events still match
+        assert "cannot safely cast" in ref["features_error"]
+        stride_time = algo.features_[("gait_features", "TemporalFeatures", "stride_time", "0")]
+        np.testing.assert_allclose(stride_time.to_numpy(), 1.07, atol=1 / 60 + 1e-9)  # events lie on samples
     for side in ("left", "right"):
         _assert_matches(algo.stride_events_[side][EVENT_COLUMNS], ref["events"][side])
     assert len(algo.stride_events_["left"]) > 5
@@ -100,23 +105,24 @@ def test_main_crashes_are_now_results_or_clear_errors():
         TUG().extract(synthetic_motion(walking=False), sampling_rate_hz=60)
 
 
-def test_float_noise_in_event_samples_is_snapped_but_real_fractions_are_rejected():
-    from empkins_macro.feature_extraction.spatio_temporal._gait import _seconds_to_samples
+def test_event_times_are_converted_by_position_in_the_index():
+    from empkins_macro.feature_extraction.spatio_temporal._gait import _times_to_positions
 
+    index = pd.Index([0.0, 0.017, 0.033, 0.05, 0.067, 0.083], name="t")  # 60 Hz rounded to ms
     events = pd.DataFrame(
         {
-            "start": [1.0, 2.0],
-            "end": [2.0, 3.0],
-            "tc": [1.5, 2.5],
-            "ic": [2.0, np.nan],
-            "min_vel": [1.0, 2.0],
-            "pre_ic": [1.0, 2.0],
+            "start": [0.0, 0.017],
+            "end": [0.05, 0.067],
+            "tc": [0.033, 0.05],
+            "ic": [0.05, np.nan],
+            "min_vel": [0.0, 0.017],
+            "pre_ic": [np.nan, 0.05],
         }
     )
-    noisy = events.copy()
-    noisy.loc[0, "start"] += 1e-9
-    snapped = _seconds_to_samples(noisy, 60)
-    np.testing.assert_array_equal(snapped["start"], [60.0, 120.0])
-    assert np.isnan(snapped["ic"].iloc[1])
-    with pytest.raises(ValueError, match="integer multiples"):
-        _seconds_to_samples(events.assign(tc=[1.001, 2.5]), 60)
+    positions = _times_to_positions(events, index)
+    np.testing.assert_array_equal(positions["end"], [3.0, 4.0])
+    np.testing.assert_array_equal(positions["tc"], [2.0, 3.0])
+    assert np.isnan(positions["ic"].iloc[1])
+    assert np.isnan(positions["pre_ic"].iloc[0])
+    with pytest.raises(ValueError, match="not part of the time index"):
+        _times_to_positions(events.assign(tc=[0.033, 0.0501]), index)

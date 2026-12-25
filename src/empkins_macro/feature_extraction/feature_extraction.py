@@ -155,6 +155,13 @@ def extract_spatio_temporal_features(
     """
     from empkins_macro.feature_extraction import generic, spatio_temporal
 
+    feature_funcs = {name: getattr(generic, name) for name in generic.__all__}
+    if feature_dict is None:
+        feature_dict = feature_dict_all
+    for feature_name in feature_dict:
+        if feature_name not in feature_funcs:
+            raise ValueError(f"Unknown feature: {feature_name!r}")
+
     sd = spatio_temporal.StrideDetection().extract(data, sampling_rate_hz=sampling_rate_hz)
     if sd.features_.empty:
         index = pd.MultiIndex.from_arrays(
@@ -162,15 +169,8 @@ def extract_spatio_temporal_features(
         )
         return pd.DataFrame(index=index, columns=["data"], dtype=float), sd
 
-    feature_funcs = {name: getattr(generic, name) for name in generic.__all__}
-
-    if feature_dict is None:
-        feature_dict = feature_dict_all
-
     result_list = []
     for feature_name, param_list in feature_dict.items():
-        if feature_name not in feature_funcs:
-            raise ValueError(f"Unknown feature: {feature_name!r}")
         if isinstance(param_list, dict):
             param_list = [param_list]
         for param_dict in param_list:

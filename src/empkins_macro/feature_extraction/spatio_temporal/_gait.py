@@ -261,8 +261,8 @@ class StrideDetection(_AlgorithmWithResults):
 
         # match to sampling rate
         matched_stride_events = self.stride_events_.copy()
-        matched_stride_events["left"] = _seconds_to_samples(self.stride_events_["left"], sampling_rate)
-        matched_stride_events["right"] = _seconds_to_samples(self.stride_events_["right"], sampling_rate)
+        matched_stride_events["left"] = _times_to_positions(self.stride_events_["left"], self.data_.index)
+        matched_stride_events["right"] = _times_to_positions(self.stride_events_["right"], self.data_.index)
 
         spatial_paras_l = SpatialParameterCalculation()
         spatial_paras_l = spatial_paras_l.calculate(
@@ -393,6 +393,10 @@ def _convert_position_and_orientation(
         dataframe from Xsens system
     min_vel_event_list : :class:`~pandas.DataFrame`
         dataframe with segmented steps, according to gaitmap definition
+    sequence_list : :class:`~pandas.DataFrame`
+        Walking bouts. Unused (as on main); kept to leave the signature unchanged.
+    quaternion_order : {"xyzw", "wxyz"}
+        Order of unnamed orientation columns.
 
     Returns
     -------
@@ -575,28 +579,29 @@ def _clean_stride_events(segment_data: pd.DataFrame, stride_events: pd.DataFrame
     return stride_events
 
 
-def _seconds_to_samples(events: pd.DataFrame, sampling_rate: float) -> pd.DataFrame:
-    """Convert event times (seconds) to sample positions.
+def _times_to_positions(events: pd.DataFrame, index: pd.Index) -> pd.DataFrame:
+    """Convert event times (index labels, seconds) to sample positions in ``index``.
 
-    gaitmap requires integer sample positions. Times that are integer samples up to floating point noise (e.g. from a
-    ``DatetimeIndex`` with nanosecond resolution) are snapped to the sample.
+    All events are labels of the time index (peaks, ``idxmin`` results and shifted copies of them), so their sample
+    position is looked up in the index instead of calculating ``time * sampling_rate``. This is exact for any
+    timestamps, including rounded or jittered ones (e.g. integer milliseconds / 1000 of the MVNX reader). On a regular
+    grid starting at 0 it is identical to ``time * sampling_rate``. NaN stays NaN.
 
     Raises
     ------
     ValueError
-        If an event time is not an integer multiple of the sample period, e.g. for jittered or rounded timestamps.
-        The strides can still be detected, but their spatial parameters cannot be calculated by gaitmap.
+        If an event time is not a label of ``index`` (should not happen).
     """
-    samples = events[["start", "end", "tc", "ic", "min_vel", "pre_ic"]] * sampling_rate
-    rounded = samples.round()
-    close = np.isclose(samples, rounded, rtol=0, atol=1e-6) | samples.isna()
-    if not close.to_numpy().all():
-        raise ValueError(
-            "Stride event times are not integer multiples of the sample period 1/sampling_rate_hz (jittered or "
-            "rounded timestamps, or a wrong sampling_rate_hz); gaitmap needs integer sample positions to calculate "
-            "the gait parameters"
-        )
-    return samples.where(~close, rounded)
+    columns = ["start", "end", "tc", "ic", "min_vel", "pre_ic"]
+    times = events[columns]
+    positions = pd.DataFrame(np.nan, index=times.index, columns=columns)
+    for column in columns:
+        valid = times[column].notna()
+        found = index.get_indexer(times.loc[valid, column])
+        if (found < 0).any():
+            raise ValueError(f"Stride event times of {column!r} are not part of the time index")
+        positions.loc[valid, column] = found.astype(float)
+    return positions
 
 
 def _find_matching_stride_events(stride_events: pd.DataFrame) -> pd.DataFrame:
