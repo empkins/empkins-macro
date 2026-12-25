@@ -18,8 +18,8 @@
   positional parameter after `body_part`, as already in `static_periods`) and of the helpers
   `start_end_array_indices_to_time` and `compute_params_from_start_end_time_array`. There is no silent 60 Hz default
   anymore; a missing sampling rate raises a `TypeError`, a non-positive or non-finite one a `ValueError`. If the
-  index of the data is in seconds (or datetime/timedelta) and its median sample spacing deviates by more than 1 % from
-  `1 / sampling_rate`, a `UserWarning` is issued.
+  index of the data is in seconds (or datetime/timedelta) and both its median and its mean sample spacing deviate by
+  more than 1 % from `1 / sampling_rate`, a `UserWarning` is issued (timestamps rounded to milliseconds do not warn).
 - `extract_expert_features` has a new optional parameter `sampling_rate`. It is passed to every feature function that
   has a `sampling_rate` parameter (`static_periods`, `below_threshold`, `euclidean_distance`) unless the parameter dict
   of the feature already contains it; differing values raise a `ValueError`. Migration:
