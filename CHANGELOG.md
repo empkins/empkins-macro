@@ -20,6 +20,12 @@
   place before) or the feature dictionary (`_sanitize_multicolumn_input` replaced `param_dict[channel]` in place),
   and an unknown feature name raises a `ValueError` instead of an `AssertionError`. An unknown `system` now raises a
   `ValueError` (before it was passed on to the feature functions).
+- The generic feature functions are now specified once in a private registry
+  (`empkins_macro.feature_extraction._registry`: calculator, output label and FFT aggregates per feature) instead of 21
+  duplicated function bodies. The public functions in `generic` keep their names, signatures and results (bit-identical,
+  pinned by a reference generated before the change); `MotionFeatureExtractor` uses the same execution path. Within one
+  extraction run the column selection of identical `data_format`/`param_dict` is validated and resolved only once; the
+  order of the output rows is unchanged. The public generic functions now have complete type hints and NumPy docstrings.
 
 ### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
 
