@@ -116,8 +116,8 @@ class BaseMotionFeature(_AlgorithmWithResults):
 class _BaseMotionEventFeature(BaseMotionFeature):
     """Base class for features that describe the periods in which a condition holds.
 
-    Subclasses only implement :meth:`_detect`, which returns one boolean per sample. The periods, their times, and the
-    statistics are derived from it in the same way for all features.
+    Subclasses only implement :meth:`_detect`. The periods, their times, and the statistics are derived from its result
+    in the same way for all features.
     """
 
     body_part: str | Sequence[str]
@@ -126,8 +126,14 @@ class _BaseMotionEventFeature(BaseMotionFeature):
 
     periods_: pd.DataFrame
 
-    def _detect(self, data: pd.DataFrame, body_parts: Sequence[str], sampling_rate_hz: float) -> np.ndarray:
-        """Return for every sample whether the condition holds (for all ``body_parts``)."""
+    def _detect(
+        self, data: pd.DataFrame, body_parts: Sequence[str], sampling_rate_hz: float
+    ) -> tuple[np.ndarray | None, int | None]:
+        """Return for every sample whether the condition holds (for all ``body_parts``) and the number of valid samples.
+
+        The first value is ``None`` if the condition is undefined for this input (all features are NaN then). Count and
+        ratio refer to the valid samples, or to the whole recording if the second value is ``None``.
+        """
         raise NotImplementedError
 
     def _additional_values(self) -> dict[str, float]:
@@ -140,10 +146,12 @@ class _BaseMotionEventFeature(BaseMotionFeature):
         if sampling_rate_hz is None:
             raise ValueError(f"{type(self).__name__} requires sampling_rate_hz.")
         label, body_parts = _extract_body_part(system=system, body_parts=self.body_part)
-        mask = self._detect(data, body_parts, sampling_rate_hz)
-        bounds = bool_array_to_start_end_array(mask)
+        mask, n_valid = self._detect(data, body_parts, sampling_rate_hz)
+        bounds = bool_array_to_start_end_array(np.zeros(len(data), dtype=bool) if mask is None else mask)
         self.periods_ = start_end_array_indices_to_time(data, bounds, sampling_rate_hz)
-        statistics = compute_params_from_start_end_time_array(self.periods_, data, sampling_rate_hz)
+        statistics = compute_params_from_start_end_time_array(
+            None if mask is None else self.periods_, data, sampling_rate_hz, n_valid
+        )
         values = {**self._additional_values(), **statistics.to_dict()}
         return self._feature_frame(values, body_part=label, channel=self.channel, axis="norm")
 

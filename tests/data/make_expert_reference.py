@@ -1,10 +1,10 @@
 """Generate ``expert_reference.csv`` with the public expert-feature functions of whatever checkout is importable.
 
-The committed reference was generated *before* the expert features became tpcp algorithms (commit ``eab7622``). ``main``
-(271fbd5) cannot serve as reference, because the event durations were corrected in between (#11). Command, run from the
-root of this repository::
+The committed reference was generated with ``main`` *before* the expert features became tpcp algorithms (commit
+``174c9b2``, which contains the corrected event durations and the NaN handling). Command, run from the root of this
+repository::
 
-    git worktree add --detach /tmp/ref_base eab7622
+    git worktree add --detach /tmp/ref_base 174c9b2
     PYTHONPATH=/tmp/ref_base/src:. python tests/data/make_expert_reference.py tests/data/expert_reference.csv
 
 Floats are written with 17 significant digits, so reading them back (``float_precision="round_trip"``) is lossless.

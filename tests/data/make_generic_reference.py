@@ -1,14 +1,12 @@
 """Generate ``generic_reference.csv`` with the *public generic functions* of whatever checkout is importable.
 
-The committed reference was generated on the pre-refactoring base (``8e75086``, tip of the motion feature extractor
-branch), because ``main`` (271fbd5) predates the FFT/polynomial corrections and cannot compute the FFT features on this
-data. All features that ``main`` can compute were checked to be bit-identical to the base output (see the report of
-the refactoring). Command (any checkout, run from this repository so the script path resolves)::
+The committed reference was generated with ``main`` (``174c9b2``), i.e. before the generic features were specified in a
+registry. Command (any checkout, run from this repository so the script path resolves)::
 
-    git worktree add --detach /tmp/ref_base 8e75086
+    git worktree add --detach /tmp/ref_base 174c9b2
     PYTHONPATH=/tmp/ref_base/src python tests/data/make_generic_reference.py /tmp/ref_base/generic_reference.csv
 
-Features that raise are skipped with a message on stderr (needed to run it on ``main``). Floats are written with 17
+Features that raise are skipped with a message on stderr. Floats are written with 17
 significant digits, so reading them back (``float_precision="round_trip"``) is lossless.
 """
 
@@ -46,6 +44,7 @@ GENERIC_FEATURES = [
 CONFIGS = {
     "single": {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis"]}},
     "ordered_groups": {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head", "Pelvis"], "pos": ["Head"]}},
+    "joined_group": {"data_format": "mvnx_segment", "param_dict": {"vel": [["Pelvis", "Head"], "Head"]}},
 }
 
 

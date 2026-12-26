@@ -82,7 +82,9 @@ class StaticPeriods(_BaseMotionEventFeature):
         self.overlap_fraction = overlap_fraction
         self.threshold = threshold
 
-    def _detect(self, data: pd.DataFrame, body_parts: Sequence[str], sampling_rate_hz: float) -> np.ndarray:
+    def _detect(
+        self, data: pd.DataFrame, body_parts: Sequence[str], sampling_rate_hz: float
+    ) -> tuple[np.ndarray, None]:
         if self.window_sec <= 0:
             raise ValueError(f"window_sec must be positive, got {self.window_sec}.")
         if self.overlap_fraction is not None and not 0 <= self.overlap_fraction < 1:
@@ -101,7 +103,7 @@ class StaticPeriods(_BaseMotionEventFeature):
             for start, end in regions[["start", "end"]].to_numpy(dtype=int):
                 part_mask[start:end] = True
             mask &= part_mask
-        return mask
+        return mask, None
 
 
 def static_periods(

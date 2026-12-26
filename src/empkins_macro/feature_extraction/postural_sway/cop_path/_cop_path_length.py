@@ -19,12 +19,15 @@ class CopPathLengthCalculation(BaseAlgorithm):
     Parameters
     ----------
     prepro_algo : BaseFilter, optional
-        Filter cloned and applied to the data before the distances are calculated. It runs after the NaN handling,
-        i.e. across the gaps left by ``nan_policy="drop"``, and receives the ``sampling_rate_hz`` given to ``apply``.
+        Filter cloned and applied to the data before the distances are calculated; it receives the
+        ``sampling_rate_hz`` given to ``apply``. Leading/trailing NaN rows are trimmed before filtering
+        (``nan_policy="drop"``), NaN inside the recording raise a ``ValueError``. As child of
+        :class:`~empkins_macro.feature_extraction.postural_sway.SlidingWindowComputation` the filter runs separately
+        in every window; filter the whole recording beforehand to avoid filter edge effects in each window.
     distance_algo : CopSamplewiseDistanceCalculation, optional
         Distance child (cloned for every run); defaults to ``CopSamplewiseDistanceCalculation()``.
     nan_policy : {"drop", "raise"}
-        Handling of NaN samples, see :func:`prepare_cop_data`. Legacy default ``"drop"``.
+        Handling of NaN samples, see :func:`prepare_cop_data`.
 
     Attributes
     ----------

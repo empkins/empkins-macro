@@ -47,7 +47,9 @@ class EuclideanDistance(_BaseMotionEventFeature):
 
     Notes
     -----
-    An axis that contains a NaN is ignored for the whole recording. Interpolate missing samples first.
+    Samples in which any axis of either body part is NaN are ignored for the mean and std. They split periods, and
+    ``count_per_min`` and ``ratio_percent`` refer only to the duration of the valid samples. All features are NaN if
+    there is no valid sample.
 
     """
 
@@ -70,9 +72,15 @@ class EuclideanDistance(_BaseMotionEventFeature):
         self.channel = channel
         self.distance_thres = distance_thres
 
-    def _detect(self, data: pd.DataFrame, body_parts: Sequence[str], sampling_rate_hz: float) -> np.ndarray:  # noqa: ARG002
+    def _detect(
+        self,
+        data: pd.DataFrame,
+        body_parts: Sequence[str],
+        sampling_rate_hz: float,  # noqa: ARG002
+    ) -> tuple[np.ndarray, int]:
         self.distance_ = distance(data, body_parts, self.data_format, self.channel)
-        return self.distance_["data"].to_numpy() < self.distance_thres
+        values = self.distance_["data"].to_numpy()
+        return values < self.distance_thres, int(np.isfinite(values).sum())
 
     def _additional_values(self) -> dict[str, float]:
         values = self.distance_["data"]

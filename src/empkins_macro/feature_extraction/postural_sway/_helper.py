@@ -24,12 +24,13 @@ def prepare_cop_data(
     data : pd.DataFrame
         COP data of exactly one trajectory with unique ``x``/``y``/``norm`` axes.
     prepro_algo : BaseAlgorithm, optional
-        Filter that is cloned and applied after the NaN handling, i.e. across the gaps left by ``"drop"``, with
-        ``sampling_rate_hz``; its ``output_`` replaces the data.
+        Filter that is cloned and applied to the selected axes with ``sampling_rate_hz``; its ``output_`` replaces
+        the data. With ``nan_policy="drop"`` only leading/trailing NaN rows are removed before filtering; NaN inside
+        the recording raise, because filtering across the gaps would use a wrong time base.
     sampling_rate_hz : float, optional
         Passed to ``prepro_algo``.
     nan_policy : {"drop", "raise", "keep"}
-        ``"drop"`` removes rows containing NaN (legacy behavior, index of the remaining rows is retained);
+        ``"drop"`` removes rows containing NaN (index of the remaining rows is retained);
         ``"raise"`` raises a ``ValueError``; ``"keep"`` (internal, used by RSA) leaves NaN untouched.
         Infinite values always raise.
 
@@ -43,8 +44,9 @@ def prepare_cop_data(
     TypeError
         If ``data`` is not a data frame.
     ValueError
-        If the axes are missing/duplicated, ``nan_policy`` is unknown, or the data contain NaN (``"raise"``) or
-        infinite values.
+        If the axes are missing/duplicated, ``nan_policy`` is unknown, the data contain NaN (``"raise"``) or
+        infinite values, no valid sample is left (``"drop"``), or ``prepro_algo`` is combined with NaN inside the
+        recording or with too few samples.
     """
     if not isinstance(data, pd.DataFrame):
         raise TypeError("data must be a pandas DataFrame")
@@ -67,9 +69,26 @@ def prepare_cop_data(
     if nan_policy != "keep" and np.isnan(values).any():
         if nan_policy == "raise":
             raise ValueError("COP data must be finite (nan_policy='raise'); clean gaps or use nan_policy='drop'")
-        work = work.dropna()
+        valid = np.flatnonzero(~np.isnan(values).any(axis=1))
+        if len(valid) == 0:
+            raise ValueError("COP data contain no valid samples")
+        if prepro_algo is not None and len(valid) != valid[-1] - valid[0] + 1:
+            raise ValueError(
+                "prepro_algo cannot be combined with NaN samples inside the recording: filtering across gaps is not "
+                "meaningful. Interpolate or remove the gaps first (leading/trailing NaN rows are trimmed "
+                "automatically)."
+            )
+        work = work.iloc[valid]
     if prepro_algo is not None:
-        work = prepro_algo.clone().apply(data=work, sampling_rate_hz=sampling_rate_hz).output_.copy()
+        try:
+            work = prepro_algo.clone().apply(data=work, sampling_rate_hz=sampling_rate_hz).output_.copy()
+        except ValueError as err:
+            if "padlen" in str(err):
+                raise ValueError(
+                    f"The data ({len(work)} samples) are too short for prepro_algo (need more samples than the "
+                    "filter's padlen)."
+                ) from err
+            raise
         return prepare_cop_data(work, nan_policy=nan_policy)
     return work
 

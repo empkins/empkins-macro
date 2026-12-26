@@ -10,7 +10,7 @@ from empkins_macro.feature_extraction.postural_sway._helper import get_cop_axis,
 
 __all__ = ["RotarySpectralAnalysis"]
 
-_LEGACY_COLUMNS = (("cop", "both", "total", "x"), ("cop", "both", "total", "y"))
+_ZEBRIS_COLUMNS = (("cop", "both", "total", "x"), ("cop", "both", "total", "y"))
 
 
 class RotarySpectralAnalysis(BaseAlgorithm):
@@ -40,19 +40,13 @@ class RotarySpectralAnalysis(BaseAlgorithm):
     ----------
     output_ : pd.DataFrame
         ``PSD_CW`` and ``PSD_CCW`` indexed by ``frequency_hz``.
-    rsa_data_ : pd.DataFrame
-        Legacy alias of ``output_``.
     """
-
-    _action_methods = ("run", "apply")
 
     lowpass_cutoff_hz: float | None
     bandpass_cutoff_hz: tuple[float, float] | None
     filter_order: int
     normalization: str
     nan_policy: str
-
-    rsa_data_: pd.DataFrame
 
     def __init__(
         self,
@@ -76,14 +70,14 @@ class RotarySpectralAnalysis(BaseAlgorithm):
         ----------
         data : pd.DataFrame
             Either the Zebris frame with the columns ``("cop", "both", "total", "x"/"y")`` (further columns are
-            ignored, legacy column selector) or a frame with exactly one unique ``x`` and ``y`` column.
+            ignored) or a frame with exactly one unique ``x`` and ``y`` column.
         sampling_rate_hz : float
             Sampling rate in Hz (finite and positive).
 
         Returns
         -------
         Self
-            The instance with the spectra in ``output_`` and ``rsa_data_``.
+            The instance with the spectra in ``output_``.
 
         Raises
         ------
@@ -100,8 +94,8 @@ class RotarySpectralAnalysis(BaseAlgorithm):
             raise ValueError("nan_policy must be 'propagate' or 'raise'")
         if not isinstance(data, pd.DataFrame):
             raise TypeError("Input data must be a pandas DataFrame.")
-        if all(col in data.columns for col in _LEGACY_COLUMNS):
-            cop_x, cop_y = (data[col].to_numpy(dtype=float) for col in _LEGACY_COLUMNS)
+        if all(col in data.columns for col in _ZEBRIS_COLUMNS):
+            cop_x, cop_y = (data[col].to_numpy(dtype=float) for col in _ZEBRIS_COLUMNS)
         else:
             try:
                 work = prepare_cop_data(data, nan_policy="raise" if self.nan_policy == "raise" else "keep")
@@ -110,7 +104,7 @@ class RotarySpectralAnalysis(BaseAlgorithm):
             cop_x, cop_y = (get_cop_axis(work, axis).to_numpy() for axis in ("x", "y"))
         if self.nan_policy == "raise" and not (np.isfinite(cop_x).all() and np.isfinite(cop_y).all()):
             raise ValueError("COP data must be finite (nan_policy='raise')")
-        output = self._calc_power_spectral_density(
+        self.output_ = self._calc_power_spectral_density(
             cop_x,
             cop_y,
             sampling_rate_hz,
@@ -119,26 +113,7 @@ class RotarySpectralAnalysis(BaseAlgorithm):
             self.filter_order,
             self.normalization,
         )
-        self.output_ = output
-        self.rsa_data_ = output
         return self
-
-    def run(self, data: pd.DataFrame, sampling_rate_hz: float) -> Self:
-        """Legacy name of :meth:`apply`.
-
-        Parameters
-        ----------
-        data : pd.DataFrame
-            See :meth:`apply`.
-        sampling_rate_hz : float
-            Sampling rate in Hz.
-
-        Returns
-        -------
-        Self
-            The instance with the spectra in ``output_`` and ``rsa_data_``.
-        """
-        return self.apply(data, sampling_rate_hz=sampling_rate_hz)
 
     @staticmethod
     def _calc_power_spectral_density(

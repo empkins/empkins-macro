@@ -45,11 +45,13 @@ class BelowThreshold(_BaseMotionEventFeature):
         One row per period with ``start`` and ``end`` in seconds. The end is exclusive.
     features_ : :class:`~pandas.DataFrame`
         ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec`` of the periods. Without any period,
-        count and ratio are 0 and the durations NaN.
+        count and ratio are 0 and the durations NaN. All features are NaN if the threshold is undefined for any body
+        part, i.e., if it has no valid sample or its maximum is 0 (constant-zero signal).
 
     Notes
     -----
-    A single NaN in the data of a body part makes its maximum NaN, so that no sample is below the threshold.
+    Samples in which any axis is NaN are ignored for the maximum. They split periods, and ``count_per_min`` and
+    ``ratio_percent`` refer only to the duration of the valid samples (all axes of all body parts available).
 
     """
 
@@ -70,12 +72,23 @@ class BelowThreshold(_BaseMotionEventFeature):
         self.channel = channel
         self.threshold = threshold
 
-    def _detect(self, data: pd.DataFrame, body_parts: Sequence[str], sampling_rate_hz: float) -> np.ndarray:  # noqa: ARG002
-        mask = np.ones(len(data), dtype=bool)
+    def _detect(
+        self,
+        data: pd.DataFrame,
+        body_parts: Sequence[str],
+        sampling_rate_hz: float,  # noqa: ARG002
+    ) -> tuple[np.ndarray | None, int]:
+        below = np.ones(len(data), dtype=bool)
+        valid = np.ones(len(data), dtype=bool)
+        defined = True
         for part in body_parts:
             norm = np.linalg.norm(data.loc[:, pd.IndexSlice[self.data_format, [part], self.channel, :]], axis=1)
-            mask &= norm < self.threshold * np.max(norm)
-        return mask
+            part_valid = np.isfinite(norm)
+            valid &= part_valid
+            maximum = np.max(norm[part_valid], initial=0)
+            defined = defined and maximum > 0
+            below &= norm < self.threshold * maximum
+        return below if defined else None, int(valid.sum())
 
 
 def below_threshold(

@@ -269,6 +269,7 @@ DATA_DIR = Path(__file__).parent / "data"
 REFERENCE_CONFIGS = {
     "single": {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis"]}},
     "ordered_groups": {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head", "Pelvis"], "pos": ["Head"]}},
+    "joined_group": {"data_format": "mvnx_segment", "param_dict": {"vel": [["Pelvis", "Head"], "Head"]}},
 }
 
 

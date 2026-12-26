@@ -48,7 +48,20 @@ def make_datetime_motion() -> pd.DataFrame:
     return data
 
 
-DATA = {"regular": make_motion, "nan": make_nan_motion, "datetime": make_datetime_motion}
+def make_undefined_motion() -> pd.DataFrame:
+    """Like :func:`make_motion`, but the head does not move at all and the left hand is missing completely."""
+    data = make_motion()
+    data[[c for c in data.columns if c[1:3] == ("Head", "vel")]] = 0.0
+    data[[c for c in data.columns if c[1] == "LeftHand"]] = np.nan
+    return data
+
+
+DATA = {
+    "regular": make_motion,
+    "nan": make_nan_motion,
+    "datetime": make_datetime_motion,
+    "undefined": make_undefined_motion,
+}
 
 _HANDS = ["LeftHand", "RightHand"]
 _VEL = {"data_format": "mvnx_segment", "channel": "vel"}
@@ -74,6 +87,8 @@ CASES = {
     "below_none": ("regular", "below_threshold", {**_VEL, "body_part": "Head", "threshold": 0.0}),
     "below_suffix": ("regular", "below_threshold", {**_VEL, "body_part": "Head", "threshold": 0.2, "suffix": True}),
     "below_nan": ("nan", "below_threshold", {**_VEL, "body_part": _HANDS}),
+    "below_zero_signal": ("undefined", "below_threshold", {**_VEL, "body_part": "Head"}),
+    "below_all_nan": ("undefined", "below_threshold", {**_VEL, "body_part": _HANDS}),
     "below_datetime": ("datetime", "below_threshold", {**_VEL, "body_part": "Head"}),
     "euclid": ("regular", "euclidean_distance", {**_POS, "body_part": _HANDS, "distance_thres": 0.4}),
     "euclid_none": ("regular", "euclidean_distance", {**_POS, "body_part": _HANDS, "distance_thres": 0.0}),
@@ -83,6 +98,7 @@ CASES = {
         {**_POS, "body_part": ["LeftHand", "Head"], "distance_thres": 0.4, "min_distance_cutoff": 3, "suffix": True},
     ),
     "euclid_nan": ("nan", "euclidean_distance", {**_POS, "body_part": _HANDS, "distance_thres": 0.4}),
+    "euclid_all_nan": ("undefined", "euclidean_distance", {**_POS, "body_part": _HANDS, "distance_thres": 0.4}),
     "flexion": ("regular", "flexion", {**_ANG, "body_part": ["jL5S1"], "axis": "y"}),
     "range_of_motion": ("regular", "range_of_motion", {**_ANG, "body_part": ["jT1C7"]}),
     "absolute_single": ("regular", "absolute_movement", {"body_part": "Head"}),
