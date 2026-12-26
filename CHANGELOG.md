@@ -23,6 +23,7 @@ features = pd.concat([extract_expert_features(data, static, "xsens"), extract_ge
 ```
 
 ```python
+hands = ["LeftHand", "RightHand"]
 static = StaticPeriods(data_format="mvnx_segment", channel="vel", body_parts=[hands])  # both hands as one group
 mean = GenericFeatures(["mean"], data_format="mvnx_segment", channels=["vel"], body_parts=hands)  # two results
 feature_set = MotionFeatureSet([("static_hands", static), ("mean_hands", mean)])
@@ -43,12 +44,15 @@ recomputing the features. Differences in behavior:
 - The passed data are not modified. Before, a `DatetimeIndex` was converted to seconds in place.
 - Two entries that compute the same feature (same labels), e.g. `static_periods` with two thresholds, raise a
   `ValueError` instead of returning rows that cannot be distinguished. Run the feature set once per setting.
-- Generic features: a body part that lacks one of the channels raises a `ValueError`. Before, a single body part raised
-  a `KeyError`, and a group was silently averaged over the remaining body parts.
+- A body part, channel or data format that is missing in the data raises a `ValueError` that lists the available names
+  (before mostly a `KeyError`). This includes groups in which only some body parts have the channel: the generic features
+  and `absolute_movement` were silently computed from the remaining body parts before.
+- Errors in a `MotionFeatureSet` start with the name of the failing feature.
 - `Flexion` raises a `ValueError` for a group of joints. Before, only the first one was used.
 
 `extract_spatio_temporal_features`, `extract_tug_features`, `extract_temporal_features`, `clean_features`,
-`relative_to_baseline` and `condition_difference` are not affected.
+`relative_to_baseline` and `condition_difference` are not affected by this change (see the gait and TUG section for their
+other changes).
 
 ### Added
 
@@ -214,7 +218,7 @@ by this correction.
   in `below_threshold` (its threshold is relative to the maximum). For several body parts, one such part is enough.
 - Unchanged: a constant non-zero signal in `below_threshold` is never below its threshold (0 %), and a constant distance
   in `euclidean_distance` is compared with the absolute threshold as usual. Missing body parts or channels still raise
-  a `KeyError`.
+  an error.
 - `clean_features` drops NaN features, so affected recordings may now be dropped there instead of contributing 0 values.
 
 Example (10 s at 10 Hz, one 3 s event; before / after, with the sampling rate correction above already applied):

@@ -2,6 +2,7 @@ import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
 from empkins_macro.feature_extraction._body_parts import BodyParts
+from empkins_macro.feature_extraction._utils import _assert_selection_in_data
 from empkins_macro.feature_extraction.body_posture_expert._base import BaseMotionFeature, _resolve_joints
 
 
@@ -57,8 +58,12 @@ class Flexion(BaseMotionFeature):
         self.axis = axis
 
     def _compute(self, data: pd.DataFrame, system: MOTION_CAPTURE_SYSTEM, sampling_rate_hz: float | None):  # noqa: ARG002
+        joints = _resolve_joints(self.body_parts, system)
+        _assert_selection_in_data(data, self.data_format, [self.channel], joints)
         features = []
-        for joint in _resolve_joints(self.body_parts, system):
+        for joint in joints:
+            if (self.data_format, joint, self.channel, self.axis) not in data.columns:
+                raise ValueError(f"The channel {self.channel!r} of {joint!r} does not have the axis {self.axis!r}.")
             signal = data.loc[:, pd.IndexSlice[self.data_format, joint, self.channel, self.axis]]
             values = {"flexion": signal.max() - signal.min()}
             features.append(self._feature_frame(values, body_part=joint, channel=self.channel, axis=self.axis))

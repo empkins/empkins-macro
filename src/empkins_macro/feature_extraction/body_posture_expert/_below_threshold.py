@@ -5,7 +5,7 @@ import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
 from empkins_macro.feature_extraction._body_parts import BodyParts, resolve_body_parts
-from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature
+from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature, _check_number
 
 
 class BelowThreshold(_BaseMotionEventFeature):
@@ -82,6 +82,7 @@ class BelowThreshold(_BaseMotionEventFeature):
         parts: Sequence[str],
         sampling_rate_hz: float,  # noqa: ARG002
     ) -> tuple[np.ndarray | None, int]:
+        _check_number(self.threshold, "threshold")
         below = np.ones(len(data), dtype=bool)
         valid = np.ones(len(data), dtype=bool)
         defined = True

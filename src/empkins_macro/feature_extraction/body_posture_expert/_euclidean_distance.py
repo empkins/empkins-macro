@@ -6,7 +6,7 @@ from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPT
 
 from empkins_macro.feature_extraction._body_parts import resolve_pairs
 from empkins_macro.feature_extraction.base_functions import euclidean_distance as distance
-from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature
+from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature, _check_number
 
 
 class EuclideanDistance(_BaseMotionEventFeature):
@@ -81,21 +81,19 @@ class EuclideanDistance(_BaseMotionEventFeature):
     def _compute(
         self, data: pd.DataFrame, system: MOTION_CAPTURE_SYSTEM, sampling_rate_hz: float | None
     ) -> pd.DataFrame:
-        distances = {
-            label: distance(data, pair, self.data_format, self.channel)["data"].to_numpy()
-            for label, pair in self._resolve(system)
-        }
-        self.distance_ = pd.DataFrame(distances, index=data.index).rename_axis(columns="body_part")
+        _check_number(self.distance_thres, "distance_thres")
+        self.distance_ = pd.DataFrame(index=data.index).rename_axis(columns="body_part")
         return super()._compute(data, system, sampling_rate_hz)
 
     def _detect(
         self,
-        data: pd.DataFrame,  # noqa: ARG002
+        data: pd.DataFrame,
         label: str,
-        parts: Sequence[str],  # noqa: ARG002
+        parts: Sequence[str],
         sampling_rate_hz: float,  # noqa: ARG002
     ) -> tuple[np.ndarray, int]:
-        values = self.distance_[label].to_numpy()
+        values = distance(data, parts, self.data_format, self.channel)["data"].to_numpy()
+        self.distance_[label] = values
         return values < self.distance_thres, int(np.isfinite(values).sum())
 
     def _additional_values(self, label: str) -> dict[str, float]:

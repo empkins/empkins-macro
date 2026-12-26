@@ -4,6 +4,7 @@ from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPT
 from scipy.spatial.transform import Rotation
 
 from empkins_macro.feature_extraction._body_parts import BodyParts
+from empkins_macro.feature_extraction._utils import _assert_selection_in_data
 from empkins_macro.feature_extraction.body_posture_expert._base import BaseMotionFeature, _resolve_joints
 
 
@@ -52,8 +53,10 @@ class RangeOfMotion(BaseMotionFeature):
         self.channel = channel
 
     def _compute(self, data: pd.DataFrame, system: MOTION_CAPTURE_SYSTEM, sampling_rate_hz: float | None):  # noqa: ARG002
+        joints = _resolve_joints(self.body_parts, system)
+        _assert_selection_in_data(data, self.data_format, [self.channel], joints)
         features = []
-        for joint in _resolve_joints(self.body_parts, system):
+        for joint in joints:
             euler_deg = data.loc[:, pd.IndexSlice[self.data_format, joint, self.channel, ["x", "y", "z"]]].to_numpy()
             magnitude_deg = np.rad2deg(Rotation.from_euler("xyz", euler_deg, degrees=True).magnitude())
             values = {"range_of_motion": magnitude_deg.max() - magnitude_deg.min()}

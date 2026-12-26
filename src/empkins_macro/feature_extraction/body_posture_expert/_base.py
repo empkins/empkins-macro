@@ -1,6 +1,7 @@
 """Base classes of the expert (body posture) features."""
 
 from collections.abc import Mapping, Sequence
+from numbers import Real
 from typing import ClassVar
 
 import numpy as np
@@ -12,7 +13,7 @@ from typing_extensions import Self
 
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
 from empkins_macro.feature_extraction._body_parts import BodyParts, resolve_body_parts
-from empkins_macro.feature_extraction._utils import _prepare_motion_data
+from empkins_macro.feature_extraction._utils import _assert_selection_in_data, _prepare_motion_data
 from empkins_macro.feature_extraction.body_posture_expert._utils import (
     _INDEX_LEVELS,
     _INDEX_LEVELS_OUT,
@@ -151,6 +152,9 @@ class _BaseMotionEventFeature(BaseMotionFeature):
             raise ValueError(f"{type(self).__name__} requires sampling_rate_hz.")
         sampling_rate_hz = _check_sampling_rate(sampling_rate_hz)
         elements = self._resolve(system)
+        _assert_selection_in_data(
+            data, self.data_format, [self.channel], [part for _, parts in elements for part in parts]
+        )
         _warn_if_index_mismatch(data, sampling_rate_hz)  # once, not for every element
         periods, features = {}, []
         for label, parts in elements:
@@ -176,3 +180,11 @@ def _resolve_joints(body_parts: BodyParts, system: MOTION_CAPTURE_SYSTEM) -> lis
                 "List the joints individually, every element of body_parts gives its own result."
             )
     return [label for label, _ in resolved]
+
+
+def _check_number(value: float, name: str) -> None:
+    """Raise an error if a parameter is not a number, e.g. a quoted number in a configuration."""
+    if not isinstance(value, Real) or isinstance(value, bool):
+        raise TypeError(f"{name} must be a number, got {value!r} ({type(value).__name__}).")
+    if np.isnan(value):
+        raise ValueError(f"{name} must not be NaN.")

@@ -3,6 +3,7 @@ import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
 from empkins_macro.feature_extraction._body_parts import BodyParts, resolve_body_parts
+from empkins_macro.feature_extraction._utils import _assert_selection_in_data
 from empkins_macro.feature_extraction.body_posture_expert._base import BaseMotionFeature
 
 _system_map = {
@@ -51,8 +52,11 @@ class AbsoluteMovement(BaseMotionFeature):
         if system not in _system_map:
             raise ValueError(f"AbsoluteMovement supports the systems {sorted(_system_map)}, got {system!r}.")
         selection = _system_map[system]
+        elements = resolve_body_parts(self.body_parts, system)
+        all_parts = [part for _, parts in elements for part in parts]
+        _assert_selection_in_data(data, selection["data_format"], [selection["channel"]], all_parts)
         features = []
-        for label, parts in resolve_body_parts(self.body_parts, system):
+        for label, parts in elements:
             position = data.loc[:, pd.IndexSlice[selection["data_format"], parts, selection["channel"], :]]
             position = position.stack(["data_format", "body_part", "channel"])
             norm = pd.DataFrame(np.linalg.norm(position, axis=1), index=position.index, columns=["norm"])

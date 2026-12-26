@@ -6,7 +6,7 @@ from biopsykit.signals.imu.static_moment_detection import find_static_moments
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
 from empkins_macro.feature_extraction._body_parts import BodyParts, resolve_body_parts
-from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature
+from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature, _check_number
 
 
 class StaticPeriods(_BaseMotionEventFeature):
@@ -94,6 +94,10 @@ class StaticPeriods(_BaseMotionEventFeature):
         parts: Sequence[str],
         sampling_rate_hz: float,
     ) -> tuple[np.ndarray, None]:
+        _check_number(self.window_sec, "window_sec")
+        _check_number(self.threshold, "threshold")
+        if self.overlap_fraction is not None:
+            _check_number(self.overlap_fraction, "overlap_fraction")
         if self.window_sec <= 0:
             raise ValueError(f"window_sec must be positive, got {self.window_sec}.")
         if self.overlap_fraction is not None and not 0 <= self.overlap_fraction < 1:

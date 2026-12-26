@@ -80,12 +80,52 @@ def _assert_groups_in_data(
         _assert_has_columns_any_level(data, [names])
 
 
+def _assert_selection_in_data(
+    data: pd.DataFrame, data_format: str, channels: Sequence[str], body_parts: Iterable[str]
+) -> None:
+    """Raise a ``ValueError`` if ``data`` does not contain every channel of every body part in ``data_format``.
+
+    Otherwise, a group could silently be computed from the remaining body parts. The first three column levels are the
+    data format, the body part, and the channel.
+    """
+    for name, value in (("data_format", data_format), *(("channel", channel) for channel in channels)):
+        if not isinstance(value, str):
+            raise TypeError(f"{name} must be a single name, got {value!r}.")
+    if data.columns.nlevels < 3:
+        raise ValueError("data must have the column levels data_format, body_part, channel, axis.")
+    available = {tuple(column[:3]) for column in data.columns}
+    formats = {column[0] for column in available}
+    if data_format not in formats:
+        raise ValueError(f"The data do not contain the data format {data_format!r}, available are {_names(formats)}.")
+    available = {column[1:] for column in available if column[0] == data_format}
+    body_parts = list(dict.fromkeys(body_parts))
+    for description, selected, existing in (
+        ("body part(s)", body_parts, {part for part, _ in available}),
+        ("channel(s)", channels, {channel for _, channel in available}),
+    ):
+        missing = [name for name in selected if name not in existing]
+        if missing:
+            raise ValueError(
+                f"The data format {data_format!r} does not contain the {description} {missing}, available are "
+                f"{_names(existing)}."
+            )
+    missing = [(part, channel) for channel in channels for part in body_parts if (part, channel) not in available]
+    if missing:
+        raise ValueError(
+            f"The data format {data_format!r} does not contain the following combinations of body part and channel: "
+            f"{missing}."
+        )
+
+
+def _names(values: Iterable) -> list[str]:
+    return sorted(str(value) for value in values)
+
+
 def _sanitize_output(
     data_dict: dict[tuple, pd.Series],
     type_name: str,
     index_names: Sequence[str],
     new_index_order: Sequence[str] | None = None,
-    metric_name: str | None = None,
 ) -> pd.DataFrame:
     """Combine group results into a feature frame with the single value column ``data``.
 
@@ -94,13 +134,11 @@ def _sanitize_output(
     data_dict : dict
         Maps ``(group label, channel)`` to a :class:`~pandas.Series` indexed by axis.
     type_name : str
-        Value of the index level ``type``.
+        Value of the index levels ``type`` and ``metric``.
     index_names : sequence of str
         Names of the index levels, in the order of construction.
     new_index_order : sequence of str, optional
         Level order of the returned index. ``None`` keeps the construction order.
-    metric_name : str, optional
-        Value of the index level ``metric``. Defaults to ``type_name``.
 
     Returns
     -------
@@ -108,12 +146,9 @@ def _sanitize_output(
         Feature frame with the column ``data``.
 
     """
-    if metric_name is None:
-        metric_name = type_name
-
     data = pd.concat(data_dict)
     data = pd.concat({type_name: data})
-    data = pd.concat({metric_name: data})
+    data = pd.concat({type_name: data})
     data.index = data.index.set_names(index_names)
     if new_index_order:
         data = data.reorder_levels(new_index_order)

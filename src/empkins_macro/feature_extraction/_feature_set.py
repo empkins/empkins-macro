@@ -201,7 +201,7 @@ class MotionFeatureSet(_AlgorithmWithResults):
         ------
         ValueError
             If ``features`` is empty, a name is used twice, two entries compute the same feature (same index), or one of
-            the algorithms raises it.
+            the algorithms raises it (the message starts with the name of the feature then).
 
         """
         self._clear_results()
@@ -216,7 +216,12 @@ class MotionFeatureSet(_AlgorithmWithResults):
 
         algorithms, outputs = {}, {}
         for name, template in self.features:
-            algorithm = template.clone().extract(data, system=system, sampling_rate_hz=sampling_rate_hz)
+            try:
+                algorithm = template.clone().extract(data, system=system, sampling_rate_hz=sampling_rate_hz)
+            except TypeError as e:
+                raise TypeError(f"Feature {name!r}: {e}") from e
+            except ValueError as e:
+                raise ValueError(f"Feature {name!r}: {e}") from e
             output = algorithm.features_
             if list(output.index.names) != _FEATURE_INDEX:
                 raise ValueError(f"features_ of {name!r} must have the index levels {_FEATURE_INDEX}.")

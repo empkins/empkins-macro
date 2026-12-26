@@ -7,7 +7,7 @@ from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPT
 
 from empkins_macro.feature_extraction._body_parts import BodyParts, _as_list, _assert_unique, resolve_body_parts
 from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, _NothingComputedError, calculate_generic
-from empkins_macro.feature_extraction._utils import _assert_groups_in_data
+from empkins_macro.feature_extraction._utils import _assert_selection_in_data
 from empkins_macro.feature_extraction.body_posture_expert._base import BaseMotionFeature
 
 __all__ = ["GenericFeatures"]
@@ -119,8 +119,7 @@ class GenericFeatures(BaseMotionFeature):
             raise ValueError(f"Unknown generic feature(s) {unknown}. Available: {sorted(GENERIC_FEATURES)}")
         channels = _unique_names(self.channels, "channels", '["vel"]')
         body_parts = resolve_body_parts(self.body_parts, system)
-        _assert_groups_in_data(data, self.data_format, channels, [parts for _, parts in body_parts])
-        self._assert_all_combinations(data, channels, [part for _, parts in body_parts for part in parts])
+        _assert_selection_in_data(data, self.data_format, channels, [part for _, parts in body_parts for part in parts])
         groups = {(label, channel): parts for channel in channels for label, parts in body_parts}
 
         outputs: dict[str, pd.DataFrame] = {}
@@ -143,20 +142,6 @@ class GenericFeatures(BaseMotionFeature):
                 "(e.g. no samples or only missing values). The reasons are printed on stderr."
             )
         return pd.concat(list(outputs.values())).sort_index()
-
-    def _assert_all_combinations(self, data: pd.DataFrame, channels: list[str], body_parts: list[str]) -> None:
-        """Raise a ``ValueError`` if a body part does not have one of the channels.
-
-        Otherwise, the mean of a group would silently be computed from the remaining body parts.
-        """
-        columns = data.loc[:, self.data_format].columns
-        available = set(zip(columns.get_level_values("body_part"), columns.get_level_values("channel"), strict=True))
-        missing = [(part, channel) for channel in channels for part in body_parts if (part, channel) not in available]
-        if missing:
-            raise ValueError(
-                f"The data format {self.data_format!r} does not contain the following combinations of body part and "
-                f"channel: {list(dict.fromkeys(missing))}."
-            )
 
 
 def _unique_names(value: Sequence[str], parameter: str, example: str) -> list[str]:

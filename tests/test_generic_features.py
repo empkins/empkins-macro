@@ -7,7 +7,6 @@ from typing import get_args
 import numpy as np
 import pandas as pd
 import pytest
-from biopsykit.utils.exceptions import ValidationError
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 from tpcp import get_results
 from tpcp.testing import TestAlgorithmMixin
@@ -217,7 +216,7 @@ def test_input_is_validated():
 
 @pytest.mark.parametrize("changes", [{"data_format": "nope"}, {"channels": ["nope"]}, {"body_parts": ["nope"]}])
 def test_selection_that_is_missing_in_the_data(changes):
-    with pytest.raises(ValidationError, match="nope"):
+    with pytest.raises(ValueError, match="'nope'.*available are"):
         _generic(**changes).extract(make_motion(), system="xsens")
 
 
@@ -230,7 +229,7 @@ def test_body_part_without_one_of_the_channels(body_parts):
 
 
 def test_channel_of_another_data_format():
-    with pytest.raises(ValueError, match=r"'mvnx_segment' does not contain .* \[\('Head', 'ang'\)\]"):
+    with pytest.raises(ValueError, match=r"'mvnx_segment' does not contain the channel\(s\) \['ang'\]"):
         _generic(channels=["ang"], body_parts=["Head"]).extract(make_motion(), system="xsens")
 
 
