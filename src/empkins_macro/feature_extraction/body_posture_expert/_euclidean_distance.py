@@ -41,7 +41,13 @@ def euclidean_distance(
     Returns
     -------
     :class:`~pandas.DataFrame`
-        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``, preceded by the mean and std of the distance.
+        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``, preceded by the mean and std
+        of the distance. All of them are NaN if there is no sample with a valid distance.
+
+    Notes
+    -----
+    Samples in which any axis of either body part is NaN are ignored for the mean and std and count as "not below the
+    threshold". They split periods and remain part of the recording length.
     """
     name = "euclidean_distance"
     if kwargs.get("suffix", False):
@@ -64,11 +70,15 @@ def euclidean_distance(
     return out
 
 
-def _euclidean_distance_threshold(data: pd.DataFrame, distance_thres: float, sampling_rate: float) -> pd.DataFrame:
+def _euclidean_distance_threshold(
+    data: pd.DataFrame, distance_thres: float, sampling_rate: float
+) -> pd.DataFrame | None:
     # extract phases where distance is below the sum of the threshold and the overall minimal distance
     # (we need to add this minimal distance to the threshold because we have offsets in the mocap data),
     # but only if the overall minimal distance is below a defined cutoff value
     # (otherwise the offset is considered too high)
+    if data["data"].isna().all():
+        return None  # no valid distance: periods are undefined
     data_thres = data.values < distance_thres
 
     start_end = bp.utils.array_handling.bool_array_to_start_end_array(data_thres)

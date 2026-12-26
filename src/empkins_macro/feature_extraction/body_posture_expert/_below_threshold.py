@@ -43,7 +43,14 @@ def below_threshold(
     Returns
     -------
     :class:`~pandas.DataFrame`
-        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``.
+        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``. All of them are NaN if the
+        threshold is undefined for any body part, i.e., if it has no valid sample or its maximum is 0 (constant-zero
+        signal).
+
+    Notes
+    -----
+    Samples in which any axis is NaN are ignored for the maximum and count as "not below the threshold". They split
+    periods and remain part of the recording length.
     """
     name = "below_threshold"
     if kwargs.get("suffix", False):
@@ -67,12 +74,16 @@ def _below_threshold_per_body_part(
     channel: str,
     threshold: float,
     sampling_rate: float,
-) -> pd.DataFrame:
+) -> pd.DataFrame | None:
+    """Return the periods in which all body parts are below their threshold (None if a threshold is undefined)."""
     below_thres_list = []
     for part in body_part:
         data_slice = data.loc[:, pd.IndexSlice[data_format, [part], channel, :]]
         data_norm = np.linalg.norm(data_slice, axis=1)
-        data_below_thres = data_norm < threshold * np.max(data_norm)
+        valid = data_norm[np.isfinite(data_norm)]
+        if len(valid) == 0 or np.max(valid) == 0:
+            return None
+        data_below_thres = data_norm < threshold * np.max(valid)
         below_thres_list.append(data_below_thres)
 
     out = np.array(below_thres_list)

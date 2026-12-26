@@ -47,6 +47,34 @@ instead of `n / fs`). For 60-Hz data (Xsens) only the half-open ends remain: eac
 (about 17 ms), so `ratio_percent`, `max/mean_duration_sec` increase slightly, `count_per_min` is unchanged, and
 `static_periods` over several body parts additionally gains the previously lost sample per event.
 
+### ⚠️ Result correction: NaN and constant-zero signals in `below_threshold` and `euclidean_distance` (closes #3)
+
+**Features of recordings with NaN or constant-zero signals must be recomputed.** Recordings without them are unchanged
+by this correction.
+
+- `euclidean_distance` (also in `base_functions`): a single NaN no longer removes the whole axis. The distance is NaN
+  only for the affected samples. An axis that exists for only one body part gives NaN distances instead of 0.
+- `below_threshold`: the maximum ignores NaN samples.
+- Samples with NaN count as "not below the threshold": they split periods and remain part of the recording length used
+  for `count_per_min` and `ratio_percent`.
+- All features are NaN (instead of 0 % or 100 %) if the result is undefined: no valid sample, or a constant-zero signal
+  in `below_threshold` (its threshold is relative to the maximum). For several body parts, one such part is enough.
+- Unchanged: a constant non-zero signal in `below_threshold` is never below its threshold (0 %), and a constant distance
+  in `euclidean_distance` is compared with the absolute threshold as usual. Missing body parts or channels still raise
+  a `KeyError`.
+- `clean_features` drops NaN features, so affected recordings may now be dropped there instead of contributing 0 values.
+
+Example (10 s at 10 Hz, one 3 s event; before / after, with the sampling rate correction above already applied):
+
+| Input                                          | mean distance | ratio_percent | count_per_min |
+| ---------------------------------------------- | ------------- | ------------- | ------------- |
+| `below_threshold`, one NaN outside the event    | -             | 0 → 30        | 0 → 6         |
+| `below_threshold`, one NaN inside the event     | -             | 0 → 29        | 0 → 12        |
+| `below_threshold`, constant zero or all NaN     | -             | 0 → NaN       | 0 → NaN       |
+| `euclidean_distance`, one NaN outside the event | 0 → 71.2      | 100 → 30      | 6 → 6         |
+| `euclidean_distance`, one NaN inside the event  | 0 → 72.2      | 100 → 29      | 6 → 12        |
+| `euclidean_distance`, all NaN                   | 0 → NaN       | 100 → NaN     | 6 → NaN       |
+
 ### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
 
 Affected feature names: `fft_aggregated_centroid`, `fft_aggregated_variance`, `fft_aggregated_skew` and

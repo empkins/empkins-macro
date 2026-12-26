@@ -93,14 +93,16 @@ def _warn_if_index_mismatch(data: pd.DataFrame, sampling_rate: float) -> None:
 
 
 def compute_params_from_start_end_time_array(
-    start_end: pd.DataFrame, data: pd.DataFrame, sampling_rate: float
+    start_end: pd.DataFrame | None, data: pd.DataFrame, sampling_rate: float
 ) -> pd.Series:
     """Compute count, ratio and duration statistics of events.
 
     Parameters
     ----------
-    start_end : :class:`~pandas.DataFrame`
-        Events with columns ``start`` and ``end`` in seconds (half-open intervals).
+    start_end : :class:`~pandas.DataFrame` or None
+        Events with columns ``start`` and ``end`` in seconds (half-open intervals). An empty DataFrame means that no
+        event was detected (count and ratio are 0, durations are NaN). ``None`` means that events are undefined for
+        this input, e.g., because it contains no valid sample (all features are NaN).
     data : :class:`~pandas.DataFrame`
         Data the events were detected in; its length defines the recording length.
     sampling_rate : float
@@ -117,6 +119,11 @@ def compute_params_from_start_end_time_array(
     sampling_rate = _check_sampling_rate(sampling_rate)
     _warn_if_index_mismatch(data, sampling_rate)
     data_len = len(data) / sampling_rate
+    if start_end is None:
+        return pd.Series(
+            np.nan,
+            index=["count_per_min", "ratio_percent", "max_duration_sec", "mean_duration_sec", "std_duration_sec"],
+        )
     if len(start_end) == 0:
         # no period detected at all: explicit values with the same output form
         return pd.Series(
