@@ -61,7 +61,9 @@ class MotionFeatureExtractor(Algorithm):
         self.feature_type = feature_type
 
     @make_action_safe
-    def extract(self, data: pd.DataFrame, *, system: MOTION_CAPTURE_SYSTEM, sampling_rate: float | None = None) -> Self:
+    def extract(
+        self, data: pd.DataFrame, *, system: MOTION_CAPTURE_SYSTEM, sampling_rate_hz: float | None = None
+    ) -> Self:
         """Compute the configured features.
 
         Parameters
@@ -71,7 +73,7 @@ class MotionFeatureExtractor(Algorithm):
             the first sample (on an internal copy).
         system : str
             Motion capture system, one of ``typing.get_args(MOTION_CAPTURE_SYSTEM)``.
-        sampling_rate : float, optional
+        sampling_rate_hz : float, optional
             Sampling rate of ``data`` in Hz. It is passed to every feature function that has a ``sampling_rate``
             parameter (for the expert features ``static_periods``, ``below_threshold`` and ``euclidean_distance``)
             unless the parameter dictionary of the feature contains it already. There is no default: if neither this
@@ -124,7 +126,7 @@ class MotionFeatureExtractor(Algorithm):
             for entry in entries:
                 if not isinstance(entry, Mapping):
                     raise TypeError(f"Parameters for {name!r} must be mappings")
-                outputs.append(self._compute_entry(registry[name], name, work, system, entry, sampling_rate))
+                outputs.append(self._compute_entry(registry[name], name, work, system, entry, sampling_rate_hz))
 
         features = pd.concat({self.feature_type: pd.concat(outputs)}, names=["feature_type"]).sort_index()
         self.features_ = features
@@ -145,15 +147,15 @@ class MotionFeatureExtractor(Algorithm):
         data: pd.DataFrame,
         system: MOTION_CAPTURE_SYSTEM,
         params: Mapping[str, Any],
-        sampling_rate: float | None,
+        sampling_rate_hz: float | None,
     ) -> pd.DataFrame:
         """Call one feature function with one parameter dictionary, injecting ``sampling_rate`` if applicable."""
         params = dict(params)
-        if sampling_rate is not None and "sampling_rate" in signature(func).parameters:
-            if params.get("sampling_rate", sampling_rate) != sampling_rate:
+        if sampling_rate_hz is not None and "sampling_rate" in signature(func).parameters:
+            if params.get("sampling_rate", sampling_rate_hz) != sampling_rate_hz:
                 raise ValueError(
-                    f"Conflicting sampling rates for '{name}': sampling_rate={sampling_rate} was passed "
+                    f"Conflicting sampling rates for '{name}': sampling_rate_hz={sampling_rate_hz} was passed "
                     f"to extract(), but the parameter dict contains sampling_rate={params['sampling_rate']}."
                 )
-            params["sampling_rate"] = sampling_rate
+            params["sampling_rate"] = sampling_rate_hz
         return func(data=data, system=system, **params)
