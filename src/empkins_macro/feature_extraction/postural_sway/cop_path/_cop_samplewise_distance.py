@@ -17,7 +17,7 @@ class CopSamplewiseDistanceCalculation(BaseAlgorithm):
     Parameters
     ----------
     nan_policy : {"drop", "raise"}
-        ``"drop"`` (legacy default) removes rows with NaN before the differences are taken, so the distance across
+        ``"drop"`` (default) removes rows with NaN before the differences are taken, so the distance across
         a removed gap is the distance between the neighboring remaining samples. ``"raise"`` raises a ``ValueError``.
 
     Attributes
