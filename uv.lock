@@ -864,7 +864,7 @@ wheels = [
 [[package]]
 name = "empkins-io"
 version = "0.1.1"
-source = { git = "https://github.com/empkins/empkins-io.git?rev=main#b6e946208de7b6cc038836d2d98974ef4151f163" }
+source = { git = "https://github.com/empkins/empkins-io.git?rev=main#c2702ea0150d6e2d35e8afc5b170617cadaa501d" }
 dependencies = [
     { name = "avro" },
     { name = "biopsykit" },
