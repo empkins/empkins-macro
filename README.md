@@ -2,6 +2,45 @@
 
 Extract motion and postural features from EmpkinS data.
 
+## Configuration file
+
+`MotionFeatureSet` combines several features. They can be defined in a YAML file:
+
+```yaml
+parameters: # optional: values used several times (YAML anchors), otherwise ignored
+  static: &static
+    type: StaticPeriods
+    data_format: mvnx_segment
+    window_sec: 0.5
+    body_parts: [Head, [LeftHand, RightHand]] # the head, and both hands as one group
+features: # unique name -> class name of the algorithm ("type") and its parameters
+  static_vel:
+    <<: *static
+    channel: vel
+    threshold: 5e-5 # m^2/s^2
+  static_gyr:
+    <<: *static
+    channel: gyr
+    threshold: 5
+  distances:
+    type: EuclideanDistance
+    data_format: mvnx_segment
+    channel: pos
+    distance_thres: 0.2
+    pairs: [[LeftHand, RightHand], [LeftHand, Head]]
+```
+
+```python
+from empkins_macro.feature_extraction import MotionFeatureSet
+
+feature_set = MotionFeatureSet.from_config("features.yaml")
+features = feature_set.extract(data, system="xsens", sampling_rate_hz=60).features_
+feature_set.to_config("used_features.yaml")  # all parameters, including defaults
+```
+
+The motion capture system and the sampling rate describe the recording and are passed to `extract`. Files are read
+according to YAML 1.2 (`5e-5` is a number, `yes`/`no`/`on`/`off` are strings), and duplicate keys are an error.
+
 ## Development
 
 Requires Python 3.10 or newer and [uv](https://docs.astral.sh/uv/).
