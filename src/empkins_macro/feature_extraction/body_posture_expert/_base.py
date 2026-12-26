@@ -43,13 +43,14 @@ class BaseMotionFeature(_AlgorithmWithResults):
     Attributes
     ----------
     features_ : :class:`~pandas.DataFrame`
-        Features with the index levels ``feature_type`` (``"expert"``), ``body_part``, ``channel``, ``type``,
+        Features with the index levels ``feature_type`` (here ``"expert"``), ``body_part``, ``channel``, ``type``,
         ``metric``, ``axis`` and the value column ``data``, i.e. the format of
         :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`.
 
     """
 
     _action_methods = ("extract",)
+    _feature_type: ClassVar[str] = "expert"
     _feature_name: ClassVar[str]
 
     data: pd.DataFrame
@@ -98,7 +99,7 @@ class BaseMotionFeature(_AlgorithmWithResults):
         except Exception:
             self._clear_results()
             raise
-        self.features_ = pd.concat({"expert": features}, names=["feature_type"])
+        self.features_ = pd.concat({self._feature_type: features}, names=["feature_type"])
         return self
 
     def _compute(

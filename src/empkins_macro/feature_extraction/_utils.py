@@ -124,6 +124,25 @@ def _sanitize_output(
     return pd.DataFrame(data, columns=["data"])
 
 
+def _select_groups(
+    data: pd.DataFrame,
+    data_format: str,
+    param_dict: dict[str, Any],
+    system: MOTION_CAPTURE_SYSTEM,
+    selection_cache: dict[tuple, dict[tuple, tuple]] | None = None,
+) -> dict[tuple, tuple]:
+    """Return the result of :func:`_sanitize_multicolumn_input`, stored in and read from ``selection_cache`` if given.
+
+    The parameters and the use of the cache are described in :func:`_apply_func_per_group`.
+    """
+    if selection_cache is None:
+        return _sanitize_multicolumn_input(data, data_format, param_dict, system)
+    cache_key = (data_format, repr(param_dict), system)
+    if cache_key not in selection_cache:
+        selection_cache[cache_key] = _sanitize_multicolumn_input(data, data_format, param_dict, system)
+    return selection_cache[cache_key]
+
+
 def _apply_func_per_group(
     data: pd.DataFrame,
     data_format: str,
@@ -163,13 +182,7 @@ def _apply_func_per_group(
         computation raises a ``ValueError`` (e.g. empty slices) are reported on ``stderr`` and skipped.
 
     """
-    if selection_cache is None:
-        col_idx_groups = _sanitize_multicolumn_input(data, data_format, param_dict, system)
-    else:
-        cache_key = (data_format, repr(param_dict), system)
-        if cache_key not in selection_cache:
-            selection_cache[cache_key] = _sanitize_multicolumn_input(data, data_format, param_dict, system)
-        col_idx_groups = selection_cache[cache_key]
+    col_idx_groups = _select_groups(data, data_format, param_dict, system, selection_cache)
     data = data.loc[:, data_format]
 
     return_dict = {}
