@@ -71,7 +71,7 @@ def test_diff_head_tail_short_series_overlap():
 
 def test_extract_temporal_features_long_format():
     x = np.arange(10)
-    index = pd.MultiIndex.from_product([["s1"], x], names=["subject", "window_count"])
+    index = pd.MultiIndex.from_product([["s1"], x], names=["participant", "window_count"])
     data = pd.DataFrame({"value": 2.0 + 3.0 * x}, index=index)
     out = extract_temporal_features(data, ["linefit_1d"])
     values = out["data"]

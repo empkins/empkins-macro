@@ -12,6 +12,9 @@
   features that have such a parameter, conflict with the parameter dict raises a `ValueError`, no default). `system` is
   validated against `typing.get_args(MOTION_CAPTURE_SYSTEM)`, so every system known to `empkins-io` (e.g. `mediapipe`) is accepted.
 - `generic.__all__` lists the public generic feature functions.
+- `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` (`min_max`, `diff_head_tail`,
+  `average_decrease`, `percent_decrease`, `approximation_2d`, `slope`) have a new optional parameter
+  `participant_level`: the name of the index level with the participant IDs. Default: `participant`.
 
 ### Changed
 
@@ -20,6 +23,12 @@
   place before) or the feature dictionary (`_sanitize_multicolumn_input` replaced `param_dict[channel]` in place),
   and an unknown feature name raises a `ValueError` instead of an `AssertionError`. An unknown `system` now raises a
   `ValueError` (before it was passed on to the feature functions).
+
+### Deprecated
+
+- These functions no longer require an index level called `subject`. `subject` is still used if there is no level
+  `participant` and `participant_level` is not set, but it emits a `DeprecationWarning`. Migration: rename the level to
+  `participant` or pass `participant_level="subject"`. The numerical results do not change.
 
 ### ⚠️ Numerical change: event durations and sampling rate (closes #2)
 

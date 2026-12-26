@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
+from empkins_macro.utils._participant_level import resolve_participant_level
+
 if TYPE_CHECKING:
     from empkins_macro.feature_extraction.spatio_temporal import StrideDetection
 
@@ -201,7 +203,31 @@ def clean_features(data: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
-def relative_to_baseline(df: pd.DataFrame, levels: list[str], test: str | None = "tug") -> pd.DataFrame:
+def relative_to_baseline(
+    df: pd.DataFrame, levels: list[str], test: str | None = "tug", participant_level: str | None = None
+) -> pd.DataFrame:
+    """Compute features relative to the baseline trial (trial 0).
+
+    Parameters
+    ----------
+    df : :class:`~pandas.DataFrame`
+        dataframe with extracted features
+    levels : list of str
+        index levels that identify the trial (and, for ``test="gait"``, the walking speed)
+    test : str, optional
+        ``"tug"`` or ``"gait"``. For ``"gait"``, the baseline of the preferred speed is also used for ``metro``.
+        Default: ``"tug"``
+    participant_level : str, optional
+        name of the index level with participant IDs, by which the result is sorted, or ``None`` to use the default
+        name ``participant`` (the former name ``subject`` is still recognized, but deprecated). Default: ``None``
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        features relative to baseline, without the baseline trial
+
+    """
+    participant_level = resolve_participant_level(df.index.names, participant_level)
     index_order = df.index.names
     columns = df.columns
 
@@ -212,7 +238,7 @@ def relative_to_baseline(df: pd.DataFrame, levels: list[str], test: str | None =
     df = df.subtract(subtract, axis=0)
     df = df.drop(0, axis=1)
     return pd.DataFrame(
-        df.stack(levels).reorder_levels(index_order).sort_index(level="subject"),
+        df.stack(levels).reorder_levels(index_order).sort_index(level=participant_level),
         columns=columns,
     )
 
