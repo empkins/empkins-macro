@@ -110,7 +110,7 @@ def test_sampling_rate_is_required():
 def test_below_threshold_features_are_sampling_rate_independent(fs):
     # a 2 s event in a 10 s recording, at every sampling rate
     data = _pose_data(fs, (int(3 * fs), int(5 * fs)))
-    feature = BelowThreshold(body_part=["a"], data_format="calc", channel="vel", threshold=BELOW_THRESHOLD)
+    feature = BelowThreshold(body_parts=["a"], data_format="calc", channel="vel", threshold=BELOW_THRESHOLD)
     start_end = feature.extract(data, system="xsens", sampling_rate_hz=fs).periods_
     params = compute_params_from_start_end_time_array(start_end, data, fs)
     assert params["ratio_percent"] == pytest.approx(20.0)
@@ -170,7 +170,7 @@ def test_static_one_sample_event_and_multi_part_intersection(fs):
         return regions[data_slice.columns.get_level_values("body_part")[0]]
 
     with patch.object(module, "find_static_moments", side_effect=fake):
-        result = StaticPeriods(body_part=["a", "b"]).extract(data, system="xsens", sampling_rate_hz=fs).periods_
+        result = StaticPeriods(body_parts=[["a", "b"]]).extract(data, system="xsens", sampling_rate_hz=fs).periods_
     np.testing.assert_allclose(result["start"], [5 / fs, 10 / fs])
     np.testing.assert_allclose(result["end"], [8 / fs, 11 / fs])  # 3 samples and exactly 1 sample
 
@@ -181,7 +181,7 @@ def test_static_periods_does_not_modify_find_static_moments_result():
     regions = pd.DataFrame({"start": [20], "end": [40]})
     original = regions.copy()
     with patch.object(module, "find_static_moments", return_value=regions):
-        StaticPeriods(body_part=["a"], window_sec=KWARGS["window_sec"]).extract(
+        StaticPeriods(body_parts=["a"], window_sec=KWARGS["window_sec"]).extract(
             data, system="xsens", sampling_rate_hz=10.0
         )
     pd.testing.assert_frame_equal(regions, original)

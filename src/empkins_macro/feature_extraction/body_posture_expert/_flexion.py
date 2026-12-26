@@ -4,10 +4,12 @@ from collections.abc import Sequence
 import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
+from empkins_macro.feature_extraction._body_parts import BodyParts
 from empkins_macro.feature_extraction._time_index import _caller_stacklevel
 from empkins_macro.feature_extraction.body_posture_expert._base import (
     BaseMotionFeature,
-    _single_body_part,
+    _as_single_element,
+    _resolve_joints,
     _to_function_output,
     _warn_ignored_arguments,
 )
@@ -18,8 +20,9 @@ class Flexion(BaseMotionFeature):
 
     Parameters
     ----------
-    body_part : str or list of str
-        The body part or joint, e.g. ``"jL5S1"``. A list must contain exactly one element.
+    body_parts : list of str
+        Every element gives its own result. Only single joints or body parts are possible, e.g. ``["jL5S1", "jT1C7"]``;
+        a group raises a ``ValueError``.
     data_format : str
         Data format to select from the data, e.g. ``"mvnx_joint"``.
     channel : str
@@ -45,7 +48,7 @@ class Flexion(BaseMotionFeature):
 
     _feature_name = "flexion"
 
-    body_part: str | Sequence[str]
+    body_parts: BodyParts
     data_format: str
     channel: str
     axis: str
@@ -53,22 +56,23 @@ class Flexion(BaseMotionFeature):
     def __init__(
         self,
         *,
-        body_part: str | Sequence[str],
+        body_parts: BodyParts,
         data_format: str = "global_pose",
         channel: str = "pos_global",
         axis: str = "norm",
     ) -> None:
-        self.body_part = body_part
+        self.body_parts = body_parts
         self.data_format = data_format
         self.channel = channel
         self.axis = axis
 
     def _compute(self, data: pd.DataFrame, system: MOTION_CAPTURE_SYSTEM, sampling_rate_hz: float | None):  # noqa: ARG002
-        body_part = _single_body_part(self.body_part)
-        values = data.loc[:, pd.IndexSlice[self.data_format, body_part, self.channel, self.axis]]
-        return self._feature_frame(
-            {"flexion": values.max() - values.min()}, body_part=body_part, channel=self.channel, axis=self.axis
-        )
+        features = []
+        for joint in _resolve_joints(self.body_parts, system):
+            signal = data.loc[:, pd.IndexSlice[self.data_format, joint, self.channel, self.axis]]
+            values = {"flexion": signal.max() - signal.min()}
+            features.append(self._feature_frame(values, body_part=joint, channel=self.channel, axis=self.axis))
+        return pd.concat(features)
 
 
 def flexion(
@@ -109,5 +113,5 @@ def flexion(
             stacklevel=_caller_stacklevel(),
         )
         body_part = body_part[0]
-    feature = Flexion(body_part=body_part, data_format=data_format, channel=channel, axis=axis)
+    feature = Flexion(body_parts=_as_single_element(body_part), data_format=data_format, channel=channel, axis=axis)
     return _to_function_output(feature.extract(data, system=kwargs.get("system", "xsens")).features_)

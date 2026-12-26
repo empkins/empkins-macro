@@ -34,7 +34,7 @@ EXPECTED = {
 def test_static_periods(case):
     static_windows = CASES[case]
     feature = StaticPeriods(
-        body_part=list(static_windows),
+        body_parts=[list(static_windows)],
         data_format="calc",
         channel="vel",
         window_sec=KWARGS["window_sec"],
