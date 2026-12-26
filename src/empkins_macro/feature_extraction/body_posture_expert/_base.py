@@ -12,11 +12,14 @@ from tpcp import make_action_safe
 from typing_extensions import Self
 
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
+from empkins_macro.feature_extraction._body_parts import BodyParts, resolve_body_parts
 from empkins_macro.feature_extraction._time_index import _caller_stacklevel
-from empkins_macro.feature_extraction._utils import _extract_body_part, _prepare_motion_data
+from empkins_macro.feature_extraction._utils import _prepare_motion_data
 from empkins_macro.feature_extraction.body_posture_expert._utils import (
     _INDEX_LEVELS,
     _INDEX_LEVELS_OUT,
+    _check_sampling_rate,
+    _warn_if_index_mismatch,
     compute_params_from_start_end_time_array,
     start_end_array_indices_to_time,
 )
@@ -43,13 +46,15 @@ class BaseMotionFeature(_AlgorithmWithResults):
     Attributes
     ----------
     features_ : :class:`~pandas.DataFrame`
-        Features with the index levels ``feature_type`` (``"expert"``), ``body_part``, ``channel``, ``type``,
+        Features with the index levels ``feature_type`` (here ``"expert"``), ``body_part``, ``channel``, ``type``,
         ``metric``, ``axis`` and the value column ``data``, i.e. the format of
-        :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`.
+        :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`. Several body parts are listed in the order
+        of the parameter.
 
     """
 
     _action_methods = ("extract",)
+    _feature_type: ClassVar[str] = "expert"
     _feature_name: ClassVar[str]
 
     data: pd.DataFrame
@@ -98,13 +103,13 @@ class BaseMotionFeature(_AlgorithmWithResults):
         except Exception:
             self._clear_results()
             raise
-        self.features_ = pd.concat({"expert": features}, names=["feature_type"])
+        self.features_ = pd.concat({self._feature_type: features}, names=["feature_type"])
         return self
 
     def _compute(
         self, data: pd.DataFrame, system: MOTION_CAPTURE_SYSTEM, sampling_rate_hz: float | None
     ) -> pd.DataFrame:
-        """Compute the feature from the prepared data; return the result of :meth:`_feature_frame`."""
+        """Compute the feature from the prepared data; return the (concatenated) results of :meth:`_feature_frame`."""
         raise NotImplementedError
 
     def _feature_frame(self, values: Mapping[str, float], *, body_part: str, channel: str, axis: str) -> pd.DataFrame:
@@ -116,28 +121,31 @@ class BaseMotionFeature(_AlgorithmWithResults):
 class _BaseMotionEventFeature(BaseMotionFeature):
     """Base class for features that describe the periods in which a condition holds.
 
-    Subclasses only implement :meth:`_detect`. The periods, their times, and the statistics are derived from its result
+    Subclasses implement :meth:`_detect` and :meth:`_resolve`. The periods, their times, and the statistics are derived
     in the same way for all features.
     """
 
-    body_part: str | Sequence[str]
     data_format: str
     channel: str
 
     periods_: pd.DataFrame
 
+    def _resolve(self, system: MOTION_CAPTURE_SYSTEM) -> list[tuple[str, list[str]]]:
+        """Return the label and the body parts of every result."""
+        raise NotImplementedError
+
     def _detect(
-        self, data: pd.DataFrame, body_parts: Sequence[str], sampling_rate_hz: float
+        self, data: pd.DataFrame, label: str, parts: Sequence[str], sampling_rate_hz: float
     ) -> tuple[np.ndarray | None, int | None]:
-        """Return for every sample whether the condition holds (for all ``body_parts``) and the number of valid samples.
+        """Return for every sample whether the condition holds (for all ``parts``) and the number of valid samples.
 
         The first value is ``None`` if the condition is undefined for this input (all features are NaN then). Count and
         ratio refer to the valid samples, or to the whole recording if the second value is ``None``.
         """
         raise NotImplementedError
 
-    def _additional_values(self) -> dict[str, float]:
-        """Return features that are listed before the period statistics (called after :meth:`_detect`)."""
+    def _additional_values(self, label: str) -> dict[str, float]:  # noqa: ARG002
+        """Return features that are listed before the period statistics."""
         return {}
 
     def _compute(
@@ -145,24 +153,41 @@ class _BaseMotionEventFeature(BaseMotionFeature):
     ) -> pd.DataFrame:
         if sampling_rate_hz is None:
             raise ValueError(f"{type(self).__name__} requires sampling_rate_hz.")
-        label, body_parts = _extract_body_part(system=system, body_parts=self.body_part)
-        mask, n_valid = self._detect(data, body_parts, sampling_rate_hz)
-        bounds = bool_array_to_start_end_array(np.zeros(len(data), dtype=bool) if mask is None else mask)
-        self.periods_ = start_end_array_indices_to_time(data, bounds, sampling_rate_hz)
-        statistics = compute_params_from_start_end_time_array(
-            None if mask is None else self.periods_, data, sampling_rate_hz, n_valid
-        )
-        values = {**self._additional_values(), **statistics.to_dict()}
-        return self._feature_frame(values, body_part=label, channel=self.channel, axis="norm")
+        sampling_rate_hz = _check_sampling_rate(sampling_rate_hz)
+        elements = self._resolve(system)
+        _warn_if_index_mismatch(data, sampling_rate_hz)  # once, not for every element
+        periods, features = {}, []
+        for label, parts in elements:
+            mask, n_valid = self._detect(data, label, parts, sampling_rate_hz)
+            bounds = bool_array_to_start_end_array(np.zeros(len(data), dtype=bool) if mask is None else mask)
+            periods[label] = start_end_array_indices_to_time(data, bounds, sampling_rate_hz)
+            statistics = compute_params_from_start_end_time_array(
+                None if mask is None else periods[label], data, sampling_rate_hz, n_valid, check_index=False
+            )
+            values = {**self._additional_values(label), **statistics.to_dict()}
+            features.append(self._feature_frame(values, body_part=label, channel=self.channel, axis="norm"))
+        self.periods_ = pd.concat(periods, names=["body_part", "period"])
+        return pd.concat(features)
 
 
-def _single_body_part(body_part: str | Sequence[str]) -> str:
-    """Return the only body part of ``body_part`` or raise a ``ValueError``."""
-    if isinstance(body_part, str):
-        return body_part
-    if len(body_part) != 1:
-        raise ValueError(f"Exactly one body part is required, got {list(body_part)!r}.")
-    return body_part[0]
+def _resolve_joints(body_parts: BodyParts, system: MOTION_CAPTURE_SYSTEM) -> list[str]:
+    """Return the names in ``body_parts`` or raise a ``ValueError`` if an element is a group."""
+    resolved = resolve_body_parts(body_parts, system)
+    for label, parts in resolved:
+        if parts != [label]:
+            raise ValueError(
+                f"The feature is only defined for single joints, but {label!r} is a group ({', '.join(parts)}). "
+                "List the joints individually, every element of body_parts gives its own result."
+            )
+    return [label for label, _ in resolved]
+
+
+def _as_single_element(body_part: str | Sequence[str] | None) -> list[str | list[str]]:
+    """Convert ``body_part`` of the feature functions (one body part or one group) to ``body_parts`` of the classes."""
+    if body_part is None:
+        return ["TotalBody"]
+    parts = [body_part] if isinstance(body_part, str) else list(body_part)
+    return parts if len(parts) == 1 else [parts]
 
 
 def _to_function_output(

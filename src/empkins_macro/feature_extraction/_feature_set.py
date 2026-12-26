@@ -51,7 +51,8 @@ class MotionFeatureSet(_AlgorithmWithResults):
     Examples
     --------
     >>> from empkins_macro.feature_extraction.body_posture_expert import StaticPeriods
-    >>> feature_set = MotionFeatureSet([("static_head", StaticPeriods(body_part="Head", data_format="mvnx_segment"))])
+    >>> static_head = StaticPeriods(body_parts=["Head"], data_format="mvnx_segment")
+    >>> feature_set = MotionFeatureSet([("static_head", static_head)])
     >>> feature_set.extract(data, system="xsens", sampling_rate_hz=60).features_  # doctest: +SKIP
 
     Compare several thresholds:

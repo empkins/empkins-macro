@@ -2,7 +2,9 @@ from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
+from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
+from empkins_macro.feature_extraction._body_parts import resolve_pairs
 from empkins_macro.feature_extraction.base_functions import euclidean_distance as distance
 from empkins_macro.feature_extraction.body_posture_expert._base import (
     _BaseMotionEventFeature,
@@ -12,12 +14,13 @@ from empkins_macro.feature_extraction.body_posture_expert._base import (
 
 
 class EuclideanDistance(_BaseMotionEventFeature):
-    """Distance of two body parts and the periods in which they are close to each other.
+    """Distance of pairs of body parts and the periods in which they are close to each other.
 
     Parameters
     ----------
-    body_part : list of str
-        The two body parts between which the distance is computed.
+    pairs : list of list of str
+        Every element consists of the two body parts between which the distance is computed and gives its own result,
+        e.g. ``[["LeftHand", "RightHand"], ["LeftHand", "Head"]]``. The label is ``LeftHand_RightHand``.
     data_format : str
         Data format to select from the data.
     channel : str
@@ -38,9 +41,12 @@ class EuclideanDistance(_BaseMotionEventFeature):
     Attributes
     ----------
     distance_ : :class:`~pandas.DataFrame`
-        Distance of every sample (column ``data``).
+        Distance of every sample with one column per pair label. The index is the index of the data (in seconds, as
+        ``periods_``, if the data have a :class:`~pandas.DatetimeIndex`).
     periods_ : :class:`~pandas.DataFrame`
-        One row per period below ``distance_thres`` with ``start`` and ``end`` in seconds. The end is exclusive.
+        One row per period below ``distance_thres`` with ``start`` and ``end`` in seconds. The end is exclusive. The
+        index levels are ``body_part`` (label of the pair) and ``period`` (0, 1, ... per label); a label without periods
+        has no rows.
     features_ : :class:`~pandas.DataFrame`
         ``mean`` and ``std`` of the distance, followed by ``count_per_min``, ``ratio_percent`` and
         ``max/mean/std_duration_sec`` of the periods. Without any period, count and ratio are 0 and the durations NaN.
@@ -55,6 +61,7 @@ class EuclideanDistance(_BaseMotionEventFeature):
 
     _feature_name = "euclidean_distance"
 
+    pairs: Sequence[Sequence[str]]
     distance_thres: float
 
     distance_: pd.DataFrame
@@ -62,28 +69,41 @@ class EuclideanDistance(_BaseMotionEventFeature):
     def __init__(
         self,
         *,
-        body_part: Sequence[str],
+        pairs: Sequence[Sequence[str]],
         data_format: str = "global_pose",
         channel: str = "pos_global",
         distance_thres: float = 20,
     ) -> None:
-        self.body_part = body_part
+        self.pairs = pairs
         self.data_format = data_format
         self.channel = channel
         self.distance_thres = distance_thres
 
+    def _resolve(self, system: MOTION_CAPTURE_SYSTEM) -> list[tuple[str, list[str]]]:  # noqa: ARG002
+        return resolve_pairs(self.pairs)
+
+    def _compute(
+        self, data: pd.DataFrame, system: MOTION_CAPTURE_SYSTEM, sampling_rate_hz: float | None
+    ) -> pd.DataFrame:
+        distances = {
+            label: distance(data, pair, self.data_format, self.channel)["data"].to_numpy()
+            for label, pair in self._resolve(system)
+        }
+        self.distance_ = pd.DataFrame(distances, index=data.index).rename_axis(columns="body_part")
+        return super()._compute(data, system, sampling_rate_hz)
+
     def _detect(
         self,
-        data: pd.DataFrame,
-        body_parts: Sequence[str],
+        data: pd.DataFrame,  # noqa: ARG002
+        label: str,
+        parts: Sequence[str],  # noqa: ARG002
         sampling_rate_hz: float,  # noqa: ARG002
     ) -> tuple[np.ndarray, int]:
-        self.distance_ = distance(data, body_parts, self.data_format, self.channel)
-        values = self.distance_["data"].to_numpy()
+        values = self.distance_[label].to_numpy()
         return values < self.distance_thres, int(np.isfinite(values).sum())
 
-    def _additional_values(self) -> dict[str, float]:
-        values = self.distance_["data"]
+    def _additional_values(self, label: str) -> dict[str, float]:
+        values = self.distance_[label]
         return {"mean": np.mean(values), "std": np.std(values)}
 
 
@@ -133,6 +153,6 @@ def euclidean_distance(
     if kwargs.get("suffix", False):
         name += f"_{min_distance_cutoff}_{distance_thres}"
     feature = EuclideanDistance(
-        body_part=body_part, data_format=data_format, channel=channel, distance_thres=distance_thres
+        pairs=[body_part], data_format=data_format, channel=channel, distance_thres=distance_thres
     ).extract(data, system=kwargs.get("system", "xsens"), sampling_rate_hz=sampling_rate)
     return _to_function_output(feature.features_, type_name=name, axis=axis)

@@ -19,6 +19,10 @@ _INDEX_LEVELS_OUT: Sequence[str] = ["body_part", "channel", "type", "metric", "a
 _FFT_AGGREGATES: tuple[str, ...] = ("centroid", "variance", "skew", "kurtosis")
 
 
+class _NothingComputedError(ValueError):
+    """A feature could not be computed for any of the selected groups and channels."""
+
+
 @dataclass(frozen=True)
 class FeatureSpec:
     """Specification of one generic feature.
@@ -104,7 +108,8 @@ def calculate_generic(
     Raises
     ------
     ValueError
-        If ``name`` is not a generic feature or the selection is invalid for ``data``.
+        If ``name`` is not a generic feature, the selection is invalid for ``data``, or the feature could not be
+        computed for any of the selected groups and channels.
 
     """
     if name not in GENERIC_FEATURES:
@@ -118,6 +123,11 @@ def calculate_generic(
         values = _apply_func_per_group(
             data, data_format, spec.calculator, param_dict, selection_cache=selection_cache, **options
         )
+        if not values:
+            raise _NothingComputedError(
+                f"The generic feature {name!r} could not be computed for any of the selected body parts and channels "
+                "(e.g. no samples or only missing values). The reasons are printed on stderr."
+            )
         label = spec.label if aggregate is None else f"{spec.label}_{aggregate}"
         results.append(_sanitize_output(values, label, _INDEX_LEVELS, _INDEX_LEVELS_OUT))
     return pd.concat(results) if len(results) > 1 else results[0]

@@ -52,7 +52,7 @@ EUCLID_METRICS = [
 @pytest.mark.parametrize("case", list(BELOW_CASES))
 def test_below_threshold(case):
     low = BELOW_CASES[case]
-    feature = BelowThreshold(body_part=list(low), data_format="calc", channel="vel", threshold=BELOW_THRESHOLD)
+    feature = BelowThreshold(body_parts=[list(low)], data_format="calc", channel="vel", threshold=BELOW_THRESHOLD)
     result = feature.extract(make_below_data(low), system="xsens", sampling_rate_hz=SAMPLING_RATE).periods_
     start, end = BELOW_EXPECTED[case]
     assert list(result["start"]) == pytest.approx(start)
