@@ -13,10 +13,31 @@
   validated against `typing.get_args(MOTION_CAPTURE_SYSTEM)`, so every system known to `empkins-io` (e.g. `mediapipe`) is accepted.
 - tpcp algorithms for the six expert features (`empkins_macro.feature_extraction.body_posture_expert`):
   `StaticPeriods`, `BelowThreshold`, `EuclideanDistance`, `Flexion`, `RangeOfMotion` and `AbsoluteMovement`. All
-  settings are explicit constructor parameters. The action `extract(data, *, system, sampling_rate_hz=None)` stores the features
-  in `features_` (format of `MotionFeatureExtractor`). The first three also give access to the detected periods
-  (`periods_`: start and exclusive end in seconds), `EuclideanDistance` to the distance per sample (`distance_`).
-  `StaticPeriods` has the parameter `overlap_fraction` (`0.5` = 50 %) instead of `overlap_percent`.
+  settings are explicit constructor parameters. The action `extract(data, *, system, sampling_rate_hz=None)` stores the
+  features in `features_` (format of `MotionFeatureExtractor`).
+  - `body_parts` is always a list and every element gives its own result: a body part (`"Head"`), a named group
+    (`"Trunk"`), or an inner list as one group (`["LeftHand", "RightHand"]`, label `LeftHand_RightHand`). Example:
+    `StaticPeriods(body_parts=["Head", "Trunk", ["LeftHand", "RightHand"]])`. `AbsoluteMovement` uses `["TotalBody"]`
+    for all body parts.
+  - `EuclideanDistance` has the parameter `pairs` instead, e.g. `pairs=[["LeftHand", "RightHand"], ["LeftHand",
+    "Head"]]`.
+  - `Flexion` and `RangeOfMotion` only accept single joints; a group raises a `ValueError`.
+  - `StaticPeriods`, `BelowThreshold` and `EuclideanDistance` give access to the detected periods: `periods_` with
+    `start` and exclusive `end` in seconds and the index levels `body_part` and `period`. `EuclideanDistance` also
+    provides the distance per sample (`distance_`, one column per pair).
+  - `StaticPeriods` has the parameter `overlap_fraction` (`0.5` = 50 %) instead of `overlap_percent`.
+- `GenericFeatures`: tpcp algorithm for the generic features, e.g. `GenericFeatures(["mean_norm", "std_norm"],
+  data_format="mvnx_segment", channels=["vel", "acc"], body_parts=["Head", "Trunk", ["LeftHand", "RightHand"]])`. Every
+  feature is computed for every channel and every element of `body_parts`; the features of a group are averaged over its
+  body parts. It has the same `extract` action as the expert features and can be used in `MotionFeatureSet`. Values are
+  identical to the existing generic functions (pinned by the existing reference), nothing has to be recomputed.
+  Differences to `extract_generic_features`:
+  - A body part that lacks one of the channels raises a `ValueError`. Before, a single body part raised a `KeyError`,
+    and a group was silently averaged over the remaining body parts.
+  - Features that write the same rows (e.g. `fft_aggregated` and `fft_aggregated_nan_safe`) raise a `ValueError` instead
+    of returning duplicate rows.
+  - A feature that cannot be computed at all (e.g. only missing values) is reported on `stderr` and skipped if other
+    features give results. A `ValueError` is raised only if nothing can be computed.
 - `BaseMotionFeature`: base class for own motion features.
 - `MotionFeatureSet`: combines named motion features, e.g. `MotionFeatureSet([("static_head", StaticPeriods(...)),
   ("generic", MotionFeatureExtractor(...))])`. Parameters are accessible individually for parameter searches
@@ -50,6 +71,8 @@
   - An unknown `system` raises a `ValueError` in all functions (before a `KeyError`, or it was ignored).
   - Documented, not changed: `min_distance_cutoff` of `euclidean_distance` and `data_format` of `absolute_movement`
     have no effect on the values.
+  - `body_part` still means one body part or one group. A group that contains a body part twice, contains a named group,
+    or is empty raises a `ValueError`.
 
 ### ⚠️ Gait and TUG: tpcp actions (breaking API)
 
