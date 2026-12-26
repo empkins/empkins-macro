@@ -6,13 +6,7 @@ from biopsykit.signals.imu.static_moment_detection import find_static_moments
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
 from empkins_macro.feature_extraction._body_parts import BodyParts, resolve_body_parts
-from empkins_macro.feature_extraction.body_posture_expert._base import (
-    _as_single_element,
-    _BaseMotionEventFeature,
-    _to_function_output,
-    _warn_ignored_arguments,
-)
-from empkins_macro.utils._types import str_t
+from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature
 
 
 class StaticPeriods(_BaseMotionEventFeature):
@@ -119,64 +113,3 @@ class StaticPeriods(_BaseMotionEventFeature):
                 part_mask[start:end] = True
             mask &= part_mask
         return mask, None
-
-
-def static_periods(
-    data: pd.DataFrame,
-    body_part: str_t,
-    sampling_rate: float,
-    data_format: str | None = "calc",
-    channel: str | None = "vel",
-    axis: str | None = "norm",
-    window_sec: int | None = 1,
-    overlap_percent: float | None = 0.5,
-    threshold: float | None = 0.0001,
-    system: str | None = "xsens",
-    **kwargs,
-) -> pd.DataFrame:
-    """Compute the periods in which all body parts are static.
-
-    Thin wrapper around :class:`StaticPeriods`, which also gives access to the detected periods.
-
-    Parameters
-    ----------
-    data : :class:`~pandas.DataFrame`
-        Motion capture data; its index contains the sample times in seconds.
-    body_part : str or list of str
-        Body part(s); periods are those in which all are static.
-    sampling_rate : float
-        Sampling rate of ``data`` in Hz.
-    data_format, channel, window_sec, threshold
-        See :class:`StaticPeriods`.
-    axis : str
-        Label of the index level ``axis``. The vector norm is used in any case.
-    overlap_percent : float
-        Window overlap. Values up to 1 are read as a fraction (``0.5`` = 50 %), larger values as percent.
-    system : str
-        Motion capture system.
-    **kwargs
-        ``suffix=True`` appends the window length, overlap, and threshold to the feature name. Other keyword arguments
-        are ignored with a ``UserWarning``.
-
-    Returns
-    -------
-    :class:`~pandas.DataFrame`
-        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``.
-
-    """
-    _warn_ignored_arguments("static_periods", kwargs, known=("suffix",))
-    name = "static_periods"
-    if kwargs.get("suffix", False):
-        for val in [window_sec, overlap_percent, threshold]:
-            name += f"_{np.format_float_positional(val)}"
-    if overlap_percent is not None and overlap_percent > 1:
-        overlap_percent = overlap_percent / 100
-    feature = StaticPeriods(
-        body_parts=_as_single_element(body_part),
-        data_format=data_format,
-        channel=channel,
-        window_sec=window_sec,
-        overlap_fraction=overlap_percent,
-        threshold=threshold,
-    ).extract(data, system=system, sampling_rate_hz=sampling_rate)
-    return _to_function_output(feature.features_, type_name=name, axis=axis)

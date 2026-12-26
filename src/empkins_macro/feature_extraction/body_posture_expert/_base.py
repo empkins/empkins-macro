@@ -1,8 +1,7 @@
 """Base classes of the expert (body posture) features."""
 
-import warnings
-from collections.abc import Collection, Mapping, Sequence
-from typing import Any, ClassVar
+from collections.abc import Mapping, Sequence
+from typing import ClassVar
 
 import numpy as np
 import pandas as pd
@@ -13,7 +12,6 @@ from typing_extensions import Self
 
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
 from empkins_macro.feature_extraction._body_parts import BodyParts, resolve_body_parts
-from empkins_macro.feature_extraction._time_index import _caller_stacklevel
 from empkins_macro.feature_extraction._utils import _prepare_motion_data
 from empkins_macro.feature_extraction.body_posture_expert._utils import (
     _INDEX_LEVELS,
@@ -47,9 +45,7 @@ class BaseMotionFeature(_AlgorithmWithResults):
     ----------
     features_ : :class:`~pandas.DataFrame`
         Features with the index levels ``feature_type`` (here ``"expert"``), ``body_part``, ``channel``, ``type``,
-        ``metric``, ``axis`` and the value column ``data``, i.e. the format of
-        :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`. Several body parts are listed in the order
-        of the parameter.
+        ``metric``, ``axis`` and the value column ``data``. Several body parts are listed in the order of the parameter.
 
     """
 
@@ -180,34 +176,3 @@ def _resolve_joints(body_parts: BodyParts, system: MOTION_CAPTURE_SYSTEM) -> lis
                 "List the joints individually, every element of body_parts gives its own result."
             )
     return [label for label, _ in resolved]
-
-
-def _as_single_element(body_part: str | Sequence[str] | None) -> list[str | list[str]]:
-    """Convert ``body_part`` of the feature functions (one body part or one group) to ``body_parts`` of the classes."""
-    if body_part is None:
-        return ["TotalBody"]
-    parts = [body_part] if isinstance(body_part, str) else list(body_part)
-    return parts if len(parts) == 1 else [parts]
-
-
-def _to_function_output(
-    features: pd.DataFrame, *, type_name: str | None = None, axis: str | None = None
-) -> pd.DataFrame:
-    """Convert ``features_`` to the output of the feature functions (no ``feature_type`` level, optional labels)."""
-    features = features.droplevel("feature_type")
-    for level, label in (("type", type_name), ("axis", axis)):
-        if label is not None:
-            old = features.index.get_level_values(level)[0]
-            features = features.rename(index={old: label}, level=level)
-    return features
-
-
-def _warn_ignored_arguments(function: str, kwargs: Mapping[str, Any], known: Collection[str] = ()) -> None:
-    """Warn about keyword arguments that a feature function accepts for compatibility but does not use."""
-    ignored = sorted(set(kwargs) - set(known))
-    if ignored:
-        warnings.warn(
-            f"{function} ignores the unknown argument(s) {', '.join(ignored)}. Check for typos.",
-            UserWarning,
-            stacklevel=_caller_stacklevel(),
-        )

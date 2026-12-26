@@ -6,11 +6,7 @@ from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPT
 
 from empkins_macro.feature_extraction._body_parts import resolve_pairs
 from empkins_macro.feature_extraction.base_functions import euclidean_distance as distance
-from empkins_macro.feature_extraction.body_posture_expert._base import (
-    _BaseMotionEventFeature,
-    _to_function_output,
-    _warn_ignored_arguments,
-)
+from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature
 
 
 class EuclideanDistance(_BaseMotionEventFeature):
@@ -105,54 +101,3 @@ class EuclideanDistance(_BaseMotionEventFeature):
     def _additional_values(self, label: str) -> dict[str, float]:
         values = self.distance_[label]
         return {"mean": np.mean(values), "std": np.std(values)}
-
-
-def euclidean_distance(
-    data: pd.DataFrame,
-    body_part: Sequence[str],
-    sampling_rate: float,
-    data_format: str | None = "global_pose",
-    channel: str | None = "pos_global",
-    axis: str | None = "norm",
-    min_distance_cutoff: float | None = 120,
-    distance_thres: float | None = 20,
-    **kwargs,
-) -> pd.DataFrame:
-    """Compute the Euclidean distance of two body parts and the periods in which it is below a threshold.
-
-    Thin wrapper around :class:`EuclideanDistance`, which also gives access to the distance and the periods.
-
-    Parameters
-    ----------
-    data : :class:`~pandas.DataFrame`
-        Motion capture data; its index contains the sample times in seconds.
-    body_part : list of str
-        The two body parts between which the distance is computed.
-    sampling_rate : float
-        Sampling rate of ``data`` in Hz (required, no default). It must match the index of ``data`` (sample spacing
-        ``1 / sampling_rate``); it defines the recording length and the event durations.
-    data_format, channel, distance_thres
-        See :class:`EuclideanDistance`.
-    axis : str
-        Label of the index level ``axis``. The vector norm is used in any case.
-    min_distance_cutoff : float
-        Has no effect on the values and never had one; it is only part of the feature name with ``suffix=True``.
-    **kwargs
-        ``system`` is the motion capture system (default ``"xsens"``). ``suffix=True`` appends ``min_distance_cutoff``
-        and ``distance_thres`` to the feature name. Other keyword arguments are ignored with a ``UserWarning``.
-
-    Returns
-    -------
-    :class:`~pandas.DataFrame`
-        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``, preceded by the mean and std
-        of the distance.
-
-    """
-    _warn_ignored_arguments("euclidean_distance", kwargs, known=("suffix", "system"))
-    name = "euclidean_distance"
-    if kwargs.get("suffix", False):
-        name += f"_{min_distance_cutoff}_{distance_thres}"
-    feature = EuclideanDistance(
-        pairs=[body_part], data_format=data_format, channel=channel, distance_thres=distance_thres
-    ).extract(data, system=kwargs.get("system", "xsens"), sampling_rate_hz=sampling_rate)
-    return _to_function_output(feature.features_, type_name=name, axis=axis)

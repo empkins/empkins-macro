@@ -2,8 +2,8 @@ from typing import Any
 
 import pandas as pd
 
-from empkins_macro.feature_extraction._utils import _apply_func_per_group, _sanitize_output
 from empkins_macro.feature_extraction._registry import _INDEX_LEVELS, _INDEX_LEVELS_OUT
+from empkins_macro.feature_extraction._utils import _apply_func_per_group, _groups_from_param_dict, _sanitize_output
 
 
 def torso_bounce(
@@ -29,7 +29,8 @@ def torso_bounce(
     pd.DataFrame
         Column ``data`` with the mean of the ``z`` axis of every selected body part and channel.
     """
-    return_dict = _apply_func_per_group(data, data_format, _torso_bounce, param_dict, system=system)
+    groups = _groups_from_param_dict(data, data_format, param_dict, system)
+    return_dict = _apply_func_per_group(data, data_format, _torso_bounce, groups)
     return _sanitize_output(return_dict, "torso_bounce", _INDEX_LEVELS, _INDEX_LEVELS_OUT)
 
 

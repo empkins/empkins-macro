@@ -11,7 +11,7 @@ import pytest
 import yaml
 from tpcp import Algorithm
 
-from empkins_macro.feature_extraction import MotionFeatureExtractor, MotionFeatureSet, _config
+from empkins_macro.feature_extraction import GenericFeatures, MotionFeatureSet, _config
 from empkins_macro.feature_extraction import body_posture_expert as expert
 
 from ._expert_cases import SAMPLING_RATE, make_motion
@@ -412,7 +412,6 @@ features:
         ([], "at least one"),
         ([("a", Other()), ("a", Other())], "must be unique, got 'a' twice"),
         ([("a__b", Other())], "Invalid feature name 'a__b'"),
-        ([("a", MotionFeatureExtractor(feature_dict={}))], "Feature 'a': MotionFeatureExtractor is not supported"),
         ([("a", type("Other", (Other,), {})())], "Feature 'a': Other is not supported"),
         ([("a", Other({1, 2}))], "Feature 'a': The parameter 'value' contains a set"),
         ([("a", Other([Other()]))], "Feature 'a': The parameter 'value' contains a Other"),
@@ -427,8 +426,7 @@ def test_unsupported_feature_sets_are_not_written(tmp_path, dummies, features, m
     assert path.read_text() == "old"
 
 
-# --- real algorithms with their final parameter names -------------------------------------------------------------
-# These tests need `body_parts`/`pairs` in the expert algorithms and `GenericFeatures` in the registry.
+# --- real algorithms ----------------------------------------------------------------------------------------------
 
 XSENS = {"system": "xsens", "sampling_rate_hz": SAMPLING_RATE}
 HANDS = ["LeftHand", "RightHand"]
@@ -462,11 +460,7 @@ features:
 
 
 class TestRealAlgorithms:
-    """Need the final parameter names and ``GenericFeatures``."""
-
     def test_example(self, write):
-        from empkins_macro.feature_extraction import GenericFeatures
-
         expected = MotionFeatureSet(
             [
                 (

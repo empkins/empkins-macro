@@ -7,7 +7,6 @@ import pytest
     "module",
     [
         "empkins_macro.feature_extraction",
-        "empkins_macro.feature_extraction.generic",
         "empkins_macro.feature_extraction.body_posture_expert",
         "empkins_macro.feature_extraction.postural_sway",
     ],

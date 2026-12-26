@@ -7,12 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from empkins_macro.feature_extraction.body_posture_expert._below_threshold import (
-    BelowThreshold,
-    below_threshold,
-)
-from empkins_macro.feature_extraction.body_posture_expert._euclidean_distance import euclidean_distance
-from empkins_macro.feature_extraction.body_posture_expert._static_periods import StaticPeriods
+from empkins_macro.feature_extraction.body_posture_expert import BelowThreshold, EuclideanDistance, StaticPeriods
 from empkins_macro.feature_extraction.body_posture_expert._utils import (
     compute_params_from_start_end_time_array,
     start_end_array_indices_to_time,
@@ -99,9 +94,6 @@ def test_invalid_intervals_raise(bounds):
 
 
 def test_sampling_rate_is_required():
-    for func, args in [(below_threshold, ([],)), (euclidean_distance, ([],))]:
-        with pytest.raises(TypeError, match="sampling_rate"):
-            func(pd.DataFrame(), *args)
     with pytest.raises(TypeError, match="sampling_rate"):
         compute_params_from_start_end_time_array(pd.DataFrame(columns=["start", "end"]), _data(10, 5))
 
@@ -131,7 +123,8 @@ def test_euclidean_distance_features_are_sampling_rate_independent(fs):
     }
     data = pd.DataFrame(cols, index=pd.Index(np.arange(n) / fs, name="t"))
     data.columns = pd.MultiIndex.from_tuples(data.columns, names=["data_format", "body_part", "channel", "axis"])
-    out = euclidean_distance(data, ["a", "b"], fs, distance_thres=EUCLID_THRESHOLD)
+    feature = EuclideanDistance(pairs=[["a", "b"]], distance_thres=EUCLID_THRESHOLD)
+    out = feature.extract(data, system="xsens", sampling_rate_hz=fs).features_
     assert _metric(out, "ratio_percent") == pytest.approx(20.0)
     assert _metric(out, "max_duration_sec") == pytest.approx(2.0)
     assert _metric(out, "count_per_min") == pytest.approx(6.0)
@@ -146,7 +139,8 @@ def test_static_event_duration_is_sampling_rate_independent(fs):
     data = pd.DataFrame(np.zeros((10 * fs, 3)), columns=columns, index=pd.Index(np.arange(10 * fs) / fs, name="t"))
     # BioPsyKit >= 0.15 static_moments returns exclusive end positions: samples [0, fs) are one second.
     with patch.object(module, "find_static_moments", return_value=pd.DataFrame({"start": [0], "end": [fs]})):
-        out = module.static_periods(data, "Pelvis", fs, data_format="mvnx_segment", system="xsens")
+        feature = StaticPeriods(body_parts=["Pelvis"], data_format="mvnx_segment")
+        out = feature.extract(data, system="xsens", sampling_rate_hz=fs).features_
     assert _metric(out, "ratio_percent") == pytest.approx(10.0)
     assert _metric(out, "count_per_min") == pytest.approx(6.0)
     assert _metric(out, "max_duration_sec") == pytest.approx(1.0)

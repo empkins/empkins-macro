@@ -1,9 +1,9 @@
-"""Synthetic inputs for the below-threshold / euclidean-distance regression tests (shared with the baseline generator)."""
+"""Synthetic inputs for the below-threshold / euclidean-distance regression tests."""
 
 import numpy as np
 import pandas as pd
 
-# The test data are sampled at 10 Hz and the feature functions receive this rate explicitly. (Before the correction
+# The test data are sampled at 10 Hz and the features receive this rate explicitly. (Before the correction
 # ``compute_params_from_start_end_time_array`` silently assumed 60 Hz, which produced ratios above 100 % for these data.)
 N_SAMPLES = 100
 SAMPLING_RATE = 10.0

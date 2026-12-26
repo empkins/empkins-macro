@@ -1,7 +1,7 @@
 """Named body-part groups and lists of several body parts.
 
 Every element of ``body_parts`` gives its own result. A named group (e.g. ``"Trunk"``) or an inner list of body parts is
-one element with one label. Generic features are computed per body part and averaged over the group; ``static_periods``
+one element with one label. Generic features are computed per body part and averaged over the group; ``StaticPeriods``
 detects periods in which all body parts are static.
 """
 
@@ -10,8 +10,9 @@ import pandas as pd
 import pytest
 from empkins_io.sensors.motion_capture.body_parts import get_all_body_parts, get_body_parts_by_group
 
-from empkins_macro.feature_extraction import GenericFeatures, extract_expert_features
+from empkins_macro.feature_extraction import GenericFeatures
 from empkins_macro.feature_extraction._registry import GENERIC_FEATURES
+from empkins_macro.feature_extraction.body_posture_expert import StaticPeriods
 
 SAMPLING_RATE = 60
 N_SAMPLES = 600
@@ -92,9 +93,8 @@ def test_static_periods_of_a_group_require_all_body_parts_to_be_static(motion, b
     params = {"data_format": "mvnx_segment", "channel": "vel", "threshold": 1e-3, "window_sec": 0.5}
 
     def longest(part):
-        out = extract_expert_features(
-            data, {"static_periods": {"body_part": part, **params}}, system="xsens", sampling_rate=SAMPLING_RATE
-        )
+        feature = StaticPeriods(body_parts=[part], **params)
+        out = feature.extract(data, system="xsens", sampling_rate_hz=SAMPLING_RATE).features_
         assert out.index.unique("body_part").tolist() == [label if part is body_part else part]
         return out["data"].xs("max_duration_sec", level="metric").item()
 

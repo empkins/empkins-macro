@@ -3,7 +3,9 @@ from inspect import getmembers, isfunction
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
-from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
+
+from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, calculate_generic
+from empkins_macro.feature_extraction._utils import _groups_from_param_dict
 
 if TYPE_CHECKING:
     from empkins_macro.feature_extraction.spatio_temporal import StrideDetection
@@ -34,91 +36,6 @@ feature_dict_all = {
 }
 
 
-def extract_generic_features(
-    data: pd.DataFrame,
-    feature_dict: dict[str, dict[str, Any] | Sequence[dict[str, Any]]],
-    system: MOTION_CAPTURE_SYSTEM,
-) -> pd.DataFrame:
-    """Extract generic features.
-
-    Thin wrapper around :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`.
-
-    Parameters
-    ----------
-    data : :class:`~pandas.DataFrame`
-        Motion capture data. It is not modified.
-    feature_dict : dict
-        Feature name -> parameter dict (or list of parameter dicts). It is not modified.
-    system : str
-        Motion capture system.
-
-    Returns
-    -------
-    :class:`~pandas.DataFrame`
-        Features of all requested functions.
-
-    Raises
-    ------
-    TypeError
-        If ``data`` is not a DataFrame or an entry of ``feature_dict`` is not a mapping.
-    ValueError
-        If ``feature_dict`` is empty, a feature name or ``system`` is unknown.
-
-    """
-    from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
-
-    return (
-        MotionFeatureExtractor(feature_dict=feature_dict, feature_type="generic").extract(data, system=system).features_
-    )
-
-
-def extract_expert_features(
-    data: pd.DataFrame,
-    feature_dict: dict[str, dict[str, Any]],
-    system: MOTION_CAPTURE_SYSTEM,
-    sampling_rate: float | None = None,
-) -> pd.DataFrame:
-    """Extract expert (body posture) features.
-
-    Thin wrapper around :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`.
-
-    Parameters
-    ----------
-    data : :class:`~pandas.DataFrame`
-        Motion capture data. It is not modified.
-    feature_dict : dict
-        Feature name -> parameter dict (or list of parameter dicts). It is not modified.
-    system : str
-        Motion capture system.
-    sampling_rate : float, optional
-        Sampling rate of ``data`` in Hz. Passed to every feature function that has a ``sampling_rate`` parameter
-        (``static_periods``, ``below_threshold``, ``euclidean_distance``) unless the parameter dict of the feature
-        contains it already. There is no default: if neither this argument nor the parameter dict provides it for
-        such a feature, a ``TypeError`` is raised. If both are given and differ, a ``ValueError`` is raised.
-
-    Returns
-    -------
-    :class:`~pandas.DataFrame`
-        Features of all requested functions.
-
-    Raises
-    ------
-    TypeError
-        If ``data`` is not a DataFrame or an entry of ``feature_dict`` is not a mapping.
-    ValueError
-        If ``feature_dict`` is empty, a feature name or ``system`` is unknown, or the sampling rates conflict.
-
-    Examples
-    --------
-    >>> extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)  # doctest: +SKIP
-
-    """
-    from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
-
-    extractor = MotionFeatureExtractor(feature_dict=feature_dict, feature_type="expert")
-    return extractor.extract(data, system=system, sampling_rate_hz=sampling_rate).features_
-
-
 def extract_spatio_temporal_features(
     data: pd.DataFrame,
     feature_dict: dict[str, dict[str, Any] | Sequence[dict[str, Any]]] | None = None,
@@ -128,7 +45,7 @@ def extract_spatio_temporal_features(
     """Extract aggregated spatio-temporal gait features.
 
     Runs :meth:`StrideDetection.extract <empkins_macro.feature_extraction.spatio_temporal.StrideDetection.extract>`
-    and aggregates the per-stride gait parameters with generic feature functions.
+    and aggregates the per-stride gait parameters with generic features.
 
     Parameters
     ----------
@@ -136,8 +53,9 @@ def extract_spatio_temporal_features(
         Xsens data (see :class:`~empkins_macro.feature_extraction.spatio_temporal.StrideDetection`). It is not
         modified.
     feature_dict : dict, optional
-        Generic feature name -> parameter dict (or list of parameter dicts) applied to the gait parameters. Defaults
-        to the mean of all gait parameters.
+        Name of a generic feature (see :class:`~empkins_macro.feature_extraction.GenericFeatures`) -> parameter dict (or
+        list of parameter dicts) with the keys ``data_format`` (``"gait_features"``) and ``param_dict`` (gait parameter
+        -> ``["TemporalFeatures"]`` or ``["SpatialFeatures"]``). Defaults to the mean of all gait parameters.
     sampling_rate_hz : float
         Sampling rate of ``data`` in Hz (required, no default). A ``UserWarning`` is issued if the sample
         spacing of the time index (median and mean) deviates by more than 1 % from it.
@@ -153,13 +71,12 @@ def extract_spatio_temporal_features(
     ValueError
         If a feature name is unknown or the data/sampling rate are invalid (see ``StrideDetection.extract``).
     """
-    from empkins_macro.feature_extraction import generic, spatio_temporal
+    from empkins_macro.feature_extraction import spatio_temporal
 
-    feature_funcs = {name: getattr(generic, name) for name in generic.__all__}
     if feature_dict is None:
         feature_dict = feature_dict_all
     for feature_name in feature_dict:
-        if feature_name not in feature_funcs:
+        if feature_name not in GENERIC_FEATURES:
             raise ValueError(f"Unknown feature: {feature_name!r}")
 
     sd = spatio_temporal.StrideDetection().extract(data, sampling_rate_hz=sampling_rate_hz)
@@ -173,14 +90,22 @@ def extract_spatio_temporal_features(
     for feature_name, param_list in feature_dict.items():
         if isinstance(param_list, dict):
             param_list = [param_list]
-        for param_dict in param_list:
-            result_list.append(feature_funcs[feature_name](data=sd.features_, system="xsens", **param_dict))
+        for params in param_list:
+            result_list.append(_aggregate_gait_parameters(feature_name, sd.features_, **params))
 
     result_data = pd.concat(result_list)
     result_data = pd.concat({"gait": result_data}, names=["feature_type"])
     result_data = result_data.sort_index()
 
     return result_data, sd
+
+
+def _aggregate_gait_parameters(
+    name: str, data: pd.DataFrame, data_format: str, param_dict: dict[str, Any]
+) -> pd.DataFrame:
+    """Compute the generic feature ``name`` of the per-stride gait parameters selected by ``param_dict``."""
+    groups = _groups_from_param_dict(data, data_format, param_dict, system="xsens")
+    return calculate_generic(name, data, data_format, groups)
 
 
 def extract_tug_features(data: pd.DataFrame, *, sampling_rate_hz: float) -> pd.DataFrame:

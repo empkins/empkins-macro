@@ -1,6 +1,7 @@
 """tpcp contract and edge cases of the gait (``StrideDetection``) and ``TUG`` actions."""
 
 import warnings
+from copy import deepcopy
 
 import numpy as np
 import pandas as pd
@@ -302,6 +303,48 @@ def test_high_level_gait_aggregates_stride_features_and_validates_names():
         extract_spatio_temporal_features(data, {"no_such_feature": {}}, sampling_rate_hz=60)
 
 
+def test_high_level_gait_with_own_feature_dict():
+    """All forms of ``feature_dict``: one or several parameter dicts, body parts as string, list, or nested list."""
+    feature_dict = {
+        "std": [
+            {"data_format": "gait_features", "param_dict": {"cadence": "SpatialFeatures"}},
+            {"data_format": "gait_features", "param_dict": {"stride_time": [["TemporalFeatures"]]}},
+        ],
+        "mean_abs": {"data_format": "gait_features", "param_dict": {"ic_angle": ["SpatialFeatures"]}},
+    }
+    original = deepcopy(feature_dict)
+    features, executed = extract_spatio_temporal_features(synthetic_motion(), feature_dict, sampling_rate_hz=60)
+    strides = executed.features_["gait_features"]
+    expected = {
+        ("gait", "SpatialFeatures", "cadence", "std", "std", "0"): strides["SpatialFeatures", "cadence", "0"].std(
+            ddof=0
+        ),
+        ("gait", "SpatialFeatures", "ic_angle", "abs_mean", "abs_mean", "0"): (
+            strides["SpatialFeatures", "ic_angle", "0"].abs().mean()
+        ),
+        ("gait", "TemporalFeatures", "stride_time", "std", "std", "0"): (
+            strides["TemporalFeatures", "stride_time", "0"].std(ddof=0)
+        ),
+    }
+    assert features.index.tolist() == list(expected)
+    np.testing.assert_allclose(features["data"], list(expected.values()), rtol=1e-9, atol=1e-12)
+    assert feature_dict == original
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"data_format": "nope", "param_dict": {"cadence": ["SpatialFeatures"]}},
+        {"data_format": "gait_features", "param_dict": {"nope": ["SpatialFeatures"]}},
+        {"data_format": "gait_features", "param_dict": {"cadence": ["nope"]}},
+    ],
+    ids=["data_format", "channel", "body_part"],
+)
+def test_high_level_gait_rejects_a_selection_that_is_missing_in_the_data(params):
+    with pytest.raises(ValueError, match="expected to have the following columns.*nope"):
+        extract_spatio_temporal_features(synthetic_motion(), {"mean": params}, sampling_rate_hz=60)
+
+
 def test_high_level_tug():
     data = synthetic_motion()
     features = extract_tug_features(data, sampling_rate_hz=60)
@@ -316,6 +359,16 @@ def test_torso_bounce_is_importable_and_returns_mean_vertical_velocity():
     assert out.index.names == ["body_part", "channel", "type", "metric", "axis"]
     assert out["data"].iloc[0] == pytest.approx(0.25)
     assert out.index[0][:4] == ("T8", "vel", "torso_bounce", "torso_bounce")
+
+
+def test_torso_bounce_of_a_group_is_the_mean_of_its_body_parts():
+    data = synthetic_motion(vertical_velocity=0.25)
+    data["mvnx_segment", "Head", "vel", "z"] = 0.75
+    out = torso_bounce(data, "mvnx_segment", {"vel": ["T8", ["T8", "Head"], "Head"]})["data"]
+    assert out.index.get_level_values("body_part").tolist() == ["T8", "T8_Head", "Head"]
+    assert out.tolist() == pytest.approx([0.25, 0.5, 0.75])
+    with pytest.raises(ValueError, match="nope"):
+        torso_bounce(data, "mvnx_segment", {"vel": "nope"})
 
 
 def test_sampling_rate_is_required_in_the_high_level_functions():

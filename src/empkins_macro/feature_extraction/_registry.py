@@ -1,13 +1,13 @@
 """Single source of truth for the generic feature specifications.
 
-Every generic feature is described once by a :class:`FeatureSpec` (calculator, output label, aggregates). The public
-functions in :mod:`empkins_macro.feature_extraction.generic` and :class:`MotionFeatureExtractor` both execute a
-feature through :func:`calculate_generic`, so there is exactly one execution and output path.
+Every generic feature is described once by a :class:`FeatureSpec` (calculator, output label, aggregates).
+:class:`~empkins_macro.feature_extraction.GenericFeatures` and
+:func:`~empkins_macro.feature_extraction.extract_spatio_temporal_features` both compute a feature with
+:func:`calculate_generic`, so there is exactly one execution and output path.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
 
 import pandas as pd
 
@@ -76,10 +76,7 @@ def calculate_generic(
     name: str,
     data: pd.DataFrame,
     data_format: str,
-    param_dict: dict[str, Any],
-    *,
-    selection_cache: dict[tuple, dict[tuple, tuple]] | None = None,
-    **kwargs: Any,
+    groups: Mapping[tuple[str, str], Sequence[str]],
 ) -> pd.DataFrame:
     """Compute one generic feature from its specification.
 
@@ -91,25 +88,19 @@ def calculate_generic(
         Motion data with the column levels ``data_format``, ``body_part``, ``channel`` and ``axis``.
     data_format : str
         Data format to select.
-    param_dict : dict
-        Maps channels to body parts or body-part groups.
-    selection_cache : dict, optional
-        Cache for the validated column selection, see
-        :func:`~empkins_macro.feature_extraction._utils._apply_func_per_group`.
-    **kwargs
-        Passed on to the group application, e.g. ``system``.
+    groups : dict
+        Maps ``(label, channel)`` to the body parts over which the feature is averaged. They must exist in ``data``.
 
     Returns
     -------
     :class:`~pandas.DataFrame`
         Feature frame with the index levels ``body_part``, ``channel``, ``type``, ``metric``, ``axis`` and the
-        column ``data``.
+        column ``data``, in the order of ``groups``.
 
     Raises
     ------
     ValueError
-        If ``name`` is not a generic feature, the selection is invalid for ``data``, or the feature could not be
-        computed for any of the selected groups and channels.
+        If ``name`` is not a generic feature or the feature could not be computed for any of the groups.
 
     """
     if name not in GENERIC_FEATURES:
@@ -117,12 +108,8 @@ def calculate_generic(
     spec = GENERIC_FEATURES[name]
     results = []
     for aggregate in spec.aggregates or (None,):
-        options = dict(kwargs)
-        if aggregate is not None:
-            options["param"] = aggregate
-        values = _apply_func_per_group(
-            data, data_format, spec.calculator, param_dict, selection_cache=selection_cache, **options
-        )
+        options = {} if aggregate is None else {"param": aggregate}
+        values = _apply_func_per_group(data, data_format, spec.calculator, groups, **options)
         if not values:
             raise _NothingComputedError(
                 f"The generic feature {name!r} could not be computed for any of the selected body parts and channels "

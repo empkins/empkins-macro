@@ -1,4 +1,4 @@
-"""Regression tests for the region detection of ``below_threshold`` and ``euclidean_distance``.
+"""Regression tests for the region detection of ``BelowThreshold`` and ``EuclideanDistance``.
 
 Regions are half-open ``[start, end)`` in seconds and the period features use the real sampling rate (10 Hz here).
 The expected values are hard-coded and were re-pinned deliberately for this correction (before: end = time of the last
@@ -8,8 +8,7 @@ covered; "nothing detected" is in ``test_nothing_detected.py``.
 
 import pytest
 
-from empkins_macro.feature_extraction.body_posture_expert._below_threshold import BelowThreshold
-from empkins_macro.feature_extraction.body_posture_expert._euclidean_distance import euclidean_distance
+from empkins_macro.feature_extraction.body_posture_expert import BelowThreshold, EuclideanDistance
 
 from ._threshold_cases import (
     BELOW_CASES,
@@ -62,6 +61,7 @@ def test_below_threshold(case):
 @pytest.mark.parametrize("case", list(EUCLID_CASES))
 def test_euclidean_distance(case):
     data = make_euclid_data(EUCLID_CASES[case])
-    result = euclidean_distance(data, ["a", "b"], SAMPLING_RATE, distance_thres=EUCLID_THRESHOLD)
+    feature = EuclideanDistance(pairs=[["a", "b"]], distance_thres=EUCLID_THRESHOLD)
+    result = feature.extract(data, system="xsens", sampling_rate_hz=SAMPLING_RATE).features_
     assert list(result.index.get_level_values("metric")) == EUCLID_METRICS
     assert list(result["data"]) == pytest.approx(EUCLID_EXPECTED[case], nan_ok=True)
