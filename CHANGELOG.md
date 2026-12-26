@@ -2,6 +2,110 @@
 
 ## Unreleased
 
+### ⚠️ Numerical change: event durations and sampling rate (closes #2)
+
+**Features computed with older versions must be recomputed.** This changes the numerical results of
+`static_periods`, `below_threshold` and `euclidean_distance` for every recording, not only for edge cases.
+
+- Event durations are computed from half-open intervals `[start, end)` in seconds: an event that consists of a single
+  sample lasts `1 / sampling_rate`. Before, the end was the time of the last sample *inside* the event, so every
+  duration was one sample too short. For several body parts, `static_periods` additionally lost one more sample per
+  event in the intersection; it is now a mask AND.
+- The real sampling rate is used for `count_per_min`, `ratio_percent` and the recording length. Before, a hard-coded
+  60 Hz was used for the recording length in all three functions, so `count_per_min` and `ratio_percent` were wrong by
+  the factor `60 / sampling_rate` for every non-60-Hz recording (for 10 Hz data ratios above 100 % were possible).
+- **API:** `sampling_rate` (Hz) is now a required parameter of `below_threshold` and `euclidean_distance` (second
+  positional parameter after `body_part`, as already in `static_periods`) and of the helpers
+  `start_end_array_indices_to_time` and `compute_params_from_start_end_time_array`. There is no silent 60 Hz default
+  anymore; a missing sampling rate raises a `TypeError`, a non-positive or non-finite one a `ValueError`. If the
+  index of the data is in seconds (or datetime/timedelta) and both its median and its mean sample spacing deviate by
+  more than 1 % from `1 / sampling_rate`, a `UserWarning` is issued (timestamps rounded to milliseconds do not warn).
+- `extract_expert_features` has a new optional parameter `sampling_rate`. It is passed to every feature function that
+  has a `sampling_rate` parameter (`static_periods`, `below_threshold`, `euclidean_distance`) unless the parameter dict
+  of the feature already contains it; differing values raise a `ValueError`. Migration:
+
+  ```python
+  extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)
+  # or per feature: {"euclidean_distance": {"body_part": [...], "sampling_rate": 60}}
+  ```
+
+  Dicts that contain a placeholder string for `sampling_rate` must still have it replaced (or removed), otherwise the
+  conflict check raises a `ValueError`.
+- `start_end_array_indices_to_time` no longer modifies its input array and validates its input.
+
+Example (one 2 s event in a 10 s recording; before / after):
+
+| Sampling rate | duration (s) | ratio_percent | count_per_min |
+| ------------- | ------------ | ------------- | ------------- |
+| 10 Hz         | 1.90 → 2.00  | 114.0 → 20.0  | 36 → 6        |
+| 30 Hz         | 1.97 → 2.00  | 39.3 → 20.0   | 12 → 6        |
+| 60 Hz (Xsens) | 1.98 → 2.00  | 19.8 → 20.0   | 6 → 6         |
+| 100 Hz        | 1.99 → 2.00  | 11.9 → 20.0   | 3.6 → 6       |
+
+Old `count_per_min` and `ratio_percent` are scaled by `60 / sampling_rate` (the old recording length was `n / 60`
+instead of `n / fs`). For 60-Hz data (Xsens) only the half-open ends remain: each duration grows by `1 / 60 s`
+(about 17 ms), so `ratio_percent`, `max/mean_duration_sec` increase slightly, `count_per_min` is unchanged, and
+`static_periods` over several body parts additionally gains the previously lost sample per event.
+
+### ⚠️ Result correction: NaN and constant-zero signals in `below_threshold` and `euclidean_distance` (closes #3)
+
+**Features of recordings with NaN or constant-zero signals must be recomputed.** Recordings without them are unchanged
+by this correction.
+
+- `euclidean_distance` (also in `base_functions`): a single NaN no longer removes the whole axis. The distance is NaN
+  only for the affected samples. An axis that exists for only one body part gives NaN distances instead of 0.
+- `below_threshold`: the maximum ignores NaN samples.
+- `count_per_min` and `ratio_percent` of both functions refer to the duration of the valid samples (for several body
+  parts: samples that are valid for all of them) instead of the whole recording. NaN samples split periods.
+  `static_periods` still uses the whole recording length.
+- All features are NaN (instead of 0 % or 100 %) if the result is undefined: no valid sample, or a constant-zero signal
+  in `below_threshold` (its threshold is relative to the maximum). For several body parts, one such part is enough.
+- Unchanged: a constant non-zero signal in `below_threshold` is never below its threshold (0 %), and a constant distance
+  in `euclidean_distance` is compared with the absolute threshold as usual. Missing body parts or channels still raise
+  a `KeyError`.
+- `clean_features` drops NaN features, so affected recordings may now be dropped there instead of contributing 0 values.
+
+Example (10 s at 10 Hz, one 3 s event; before / after, with the sampling rate correction above already applied):
+
+| Input                                          | mean distance | ratio_percent | count_per_min |
+| ---------------------------------------------- | ------------- | ------------- | ------------- |
+| `below_threshold`, one NaN outside the event    | -             | 0 → 30.3      | 0 → 6.06      |
+| `below_threshold`, one NaN inside the event     | -             | 0 → 29.3      | 0 → 12.12     |
+| `below_threshold`, constant zero or all NaN     | -             | 0 → NaN       | 0 → NaN       |
+| `euclidean_distance`, one NaN outside the event | 0 → 71.2      | 100 → 30.3    | 6 → 6.06      |
+| `euclidean_distance`, one NaN inside the event  | 0 → 72.2      | 100 → 29.3    | 6 → 12.12     |
+| `euclidean_distance`, all NaN                   | 0 → NaN       | 100 → NaN     | 6 → NaN       |
+
+### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
+
+Affected feature names: `fft_aggregated_centroid`, `fft_aggregated_variance`, `fft_aggregated_skew` and
+`fft_aggregated_kurtosis`, produced by the generic features `fft_aggregated` and `fft_aggregated_nan_safe`
+and the `*_norm` variants (see below).
+
+- **Before:** `np.nansum(data, axis=0) != 0` was evaluated on all axes at once. For more than one axis it raised, the
+  slice was skipped, and `extract_generic_features` ended in `ValueError: No objects to concatenate` (reproduced with a
+  3-axis `vel` slice: crash for `fft_aggregated`, `fft_aggregated_nan_safe` and any combination with other features).
+  Single-axis data worked.
+- **Now:** the aggregate is computed per axis and yields one row per axis (x, y, z). Values are pinned against an
+  independent numpy reference.
+- `fft_aggregated(data, param)` returns exactly one aggregate per call (default `"centroid"`); passing several raises
+  a `ValueError` instead of silently returning only the first. The generic wrappers still call it once per aggregate.
+- NaN is returned if an axis is empty, contains non-finite values or is all zero.
+- `fft_aggregated_nan_safe` uses the longest section in which **all** axes are finite (before: only the first column
+  was inspected).
+- `fft_aggregated_nan_safe`: data containing infinite values now yields a value (computed on the longest all-finite
+  section) instead of NaN, and data without any finite section yields NaN instead of crashing.
+- `fft_aggregated_norm` and `fft_aggregated_norm_nan_safe` now also require exactly one aggregate (before, several
+  were accepted and only the first was used silently). Values for one aggregate are identical to before
+  (e.g. centroid 9.23071598111995 on the test signal). `fft_aggregated_norm_nan_safe` uses the same
+  longest-all-finite-section selection: empty or all-NaN data yields NaN instead of an `argmax` crash, and rows with
+  infinite values are excluded.
+- `fft_aggregated_kurtosis` follows tsfresh's formula, which is not the standardized fourth moment.
+- Single-axis data that already worked is numerically unchanged (e.g. centroid 14.966293601942013 before and after),
+  with one exception: a signal whose samples sum to exactly 0 used to give NaN and now gives its value (e.g.
+  `[1, -1] * 32` -> centroid `32.0`; a sine with an integer number of periods sums to ~1e-15, not exactly 0, and was
+  already computed).
+
 ### ⚠️ Result correction: polynomial coefficient labels and `diff_head_tail` (temporal change features)
 
 **⚠️ Same column names, swapped meaning: `linefit_a0`/`a1` and `polyfit_2d_a0`/`a2` (incl. the `_half` variants)
@@ -43,11 +147,11 @@ threshold" (a bug caused by BioPsyKit < 0.15, which returned a `[[0, 0]]` / `end
 wrapped around to the whole recording). Evidence: in an internal study dataset, about two thirds of the
 `euclidean_distance` groups had `ratio_percent >= 99` although the mean distance was well above `distance_thres`.
 
-**Features computed with older versions must be recomputed.** Results for recordings with at least one detected period
-are unchanged (verified with regression tests against BioPsyKit 0.13.2).
+**Features computed with older versions must be recomputed.** This correction alone leaves recordings with at least one
+detected period unchanged (verified with regression tests against BioPsyKit 0.13.2); those results change through the
+correction above.
 
-Related follow-up issues: [#2](https://github.com/empkins/empkins-macro/issues/2) (hard-coded 60 Hz in
-`compute_params_from_start_end_time_array`) and [#3](https://github.com/empkins/empkins-macro/issues/3) (NaN and
+Related follow-up issue: [#3](https://github.com/empkins/empkins-macro/issues/3) (NaN and
 constant signals).
 
 ### ⚠️ Postural sway: uniform tpcp algorithms (breaking API change, windowed COP results change)

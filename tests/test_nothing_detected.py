@@ -57,14 +57,14 @@ def test_static_periods_nothing_static(windows):
 def test_below_threshold_nothing_below(low_ranges):
     """Never (jointly) below the threshold: explicit 0 / 0 / NaN values in the usual output form."""
     parts = list(low_ranges)
-    out = below_threshold(make_below_data(low_ranges), parts, threshold=BELOW_THRESHOLD)
+    out = below_threshold(make_below_data(low_ranges), parts, SAMPLING_RATE, threshold=BELOW_THRESHOLD)
     _check(out, PERIOD_METRICS, "_".join(parts), "below_threshold", "vel")
 
 
 def test_euclidean_distance_nothing_below():
     """Distance never below the threshold: the five period rows are present with 0 / 0 / NaN."""
     data = make_euclid_data([])
-    out = euclidean_distance(data, ["a", "b"], distance_thres=EUCLID_THRESHOLD)
+    out = euclidean_distance(data, ["a", "b"], SAMPLING_RATE, distance_thres=EUCLID_THRESHOLD)
     _check(out, ["mean", "std", *PERIOD_METRICS], "a_b", "euclidean_distance", "pos_global")
     assert out["data"].iloc[0] == pytest.approx(100.0)
     assert out["data"].iloc[1] == pytest.approx(0.0)
