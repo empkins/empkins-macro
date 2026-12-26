@@ -18,8 +18,8 @@ class SlidingWindowComputation(BaseAlgorithm):
     The child is configured in the constructor (so its parameters are tunable via ``algorithm__<param>``) and cloned
     for every window; the child itself never holds results.
 
-    Window length and step follow the legacy ``biopsykit.utils.array_handling.sliding_window`` convention used by
-    ``CopDistanceCalculationSlidingWindow``: ``size = int(window_size_sec * sampling_rate_hz)`` and
+    Window length and step follow the ``biopsykit.utils.array_handling.sliding_window`` convention:
+    ``size = int(window_size_sec * sampling_rate_hz)`` and
     ``step = size - int(overlap_percent / 100 * size)`` samples. ``overlap_percent`` is always read as percent;
     values in ``(0, 1]`` trigger a ``UserWarning`` because biopsykit would read them as fractions.
 
@@ -32,7 +32,7 @@ class SlidingWindowComputation(BaseAlgorithm):
     overlap_percent : float
         Overlap of consecutive windows in percent, ``0 <= overlap_percent < 100``.
     drop_incomplete : bool
-        By default (``False``, legacy behavior) trailing windows that start inside the data but are shorter than
+        By default (``False``) trailing windows that start inside the data but are shorter than
         ``window_size_sec`` are kept and passed to the child with fewer samples. If ``True`` only complete windows
         are processed and a ``ValueError`` is raised if there is none. If the data are not longer than one window,
         the default yields a single (possibly shorter) window.

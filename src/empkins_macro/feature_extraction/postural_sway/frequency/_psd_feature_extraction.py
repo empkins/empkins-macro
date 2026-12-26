@@ -30,14 +30,8 @@ class PsdFeatureExtraction(BaseAlgorithm):
     Attributes
     ----------
     output_ : pd.DataFrame
-        Column ``value`` indexed by ``channel`` and ``feature``.
-    feature_data_ : pd.DataFrame
-        Legacy name of ``output_``; for a single channel without the ``channel`` index level.
+        Column ``data`` indexed by ``channel`` and ``feature``.
     """
-
-    _action_methods = ("apply", "run")
-
-    feature_data_: pd.DataFrame
 
     @staticmethod
     def _extract_features(frequency_hz: np.ndarray, psd: np.ndarray) -> dict[str, float]:
@@ -110,24 +104,5 @@ class PsdFeatureExtraction(BaseAlgorithm):
         for channel in data:
             values = self._extract_features(data.index.to_numpy(), data[channel].to_numpy())
             results[channel] = pd.Series({f"{label}_{key}" if label else key: value for key, value in values.items()})
-        self.output_ = pd.concat(results, names=["channel", "feature"]).to_frame("value")
-        # legacy name: no channel level for a single PSD
-        self.feature_data_ = self.output_.droplevel("channel") if data.shape[1] == 1 else self.output_
+        self.output_ = pd.concat(results, names=["channel", "feature"]).to_frame("data")
         return self
-
-    def run(self, data: pd.DataFrame, label: str = "") -> Self:
-        """Legacy name of :meth:`apply` (``label`` as second argument).
-
-        Parameters
-        ----------
-        data : pd.DataFrame
-            PSD with frequencies (Hz) as index.
-        label : str
-            Optional prefix for the feature names.
-
-        Returns
-        -------
-        Self
-            The instance with the features in ``output_`` and ``feature_data_``.
-        """
-        return self.apply(data, label=label)
