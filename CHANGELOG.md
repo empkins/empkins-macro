@@ -103,6 +103,80 @@ Fixed:
 Not changed: all COP code, tests and results (`path_length_mm`, `cop_main_reference.json`); `MotionFeatureExtractor`,
 `extract_generic_features` and `extract_expert_features`.
 
+### ⚠️ Numerical change: event durations and sampling rate (closes #2)
+
+**Features computed with older versions must be recomputed.** This changes the numerical results of
+`static_periods`, `below_threshold` and `euclidean_distance` for every recording, not only for edge cases.
+
+- Event durations are computed from half-open intervals `[start, end)` in seconds: an event that consists of a single
+  sample lasts `1 / sampling_rate`. Before, the end was the time of the last sample *inside* the event, so every
+  duration was one sample too short. For several body parts, `static_periods` additionally lost one more sample per
+  event in the intersection; it is now a mask AND.
+- The real sampling rate is used for `count_per_min`, `ratio_percent` and the recording length. Before, a hard-coded
+  60 Hz was used for the recording length in all three functions, so `count_per_min` and `ratio_percent` were wrong by
+  the factor `60 / sampling_rate` for every non-60-Hz recording (for 10 Hz data ratios above 100 % were possible).
+- **API:** `sampling_rate` (Hz) is now a required parameter of `below_threshold` and `euclidean_distance` (second
+  positional parameter after `body_part`, as already in `static_periods`) and of the helpers
+  `start_end_array_indices_to_time` and `compute_params_from_start_end_time_array`. There is no silent 60 Hz default
+  anymore; a missing sampling rate raises a `TypeError`, a non-positive or non-finite one a `ValueError`. If the
+  index of the data is in seconds (or datetime/timedelta) and both its median and its mean sample spacing deviate by
+  more than 1 % from `1 / sampling_rate`, a `UserWarning` is issued (timestamps rounded to milliseconds do not warn).
+- `extract_expert_features` has a new optional parameter `sampling_rate`. It is passed to every feature function that
+  has a `sampling_rate` parameter (`static_periods`, `below_threshold`, `euclidean_distance`) unless the parameter dict
+  of the feature already contains it; differing values raise a `ValueError`. Migration:
+
+  ```python
+  extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)
+  # or per feature: {"euclidean_distance": {"body_part": [...], "sampling_rate": 60}}
+  ```
+
+  Dicts that contain a placeholder string for `sampling_rate` must still have it replaced (or removed), otherwise the
+  conflict check raises a `ValueError`.
+- `start_end_array_indices_to_time` no longer modifies its input array and validates its input.
+
+Example (one 2 s event in a 10 s recording; before / after):
+
+| Sampling rate | duration (s) | ratio_percent | count_per_min |
+| ------------- | ------------ | ------------- | ------------- |
+| 10 Hz         | 1.90 → 2.00  | 114.0 → 20.0  | 36 → 6        |
+| 30 Hz         | 1.97 → 2.00  | 39.3 → 20.0   | 12 → 6        |
+| 60 Hz (Xsens) | 1.98 → 2.00  | 19.8 → 20.0   | 6 → 6         |
+| 100 Hz        | 1.99 → 2.00  | 11.9 → 20.0   | 3.6 → 6       |
+
+Old `count_per_min` and `ratio_percent` are scaled by `60 / sampling_rate` (the old recording length was `n / 60`
+instead of `n / fs`). For 60-Hz data (Xsens) only the half-open ends remain: each duration grows by `1 / 60 s`
+(about 17 ms), so `ratio_percent`, `max/mean_duration_sec` increase slightly, `count_per_min` is unchanged, and
+`static_periods` over several body parts additionally gains the previously lost sample per event.
+
+### ⚠️ Result correction: NaN and constant-zero signals in `below_threshold` and `euclidean_distance` (closes #3)
+
+**Features of recordings with NaN or constant-zero signals must be recomputed.** Recordings without them are unchanged
+by this correction.
+
+- `euclidean_distance` (also in `base_functions`): a single NaN no longer removes the whole axis. The distance is NaN
+  only for the affected samples. An axis that exists for only one body part gives NaN distances instead of 0.
+- `below_threshold`: the maximum ignores NaN samples.
+- `count_per_min` and `ratio_percent` of both functions refer to the duration of the valid samples (for several body
+  parts: samples that are valid for all of them) instead of the whole recording. NaN samples split periods.
+  `static_periods` still uses the whole recording length.
+- All features are NaN (instead of 0 % or 100 %) if the result is undefined: no valid sample, or a constant-zero signal
+  in `below_threshold` (its threshold is relative to the maximum). For several body parts, one such part is enough.
+- Unchanged: a constant non-zero signal in `below_threshold` is never below its threshold (0 %), and a constant distance
+  in `euclidean_distance` is compared with the absolute threshold as usual. Missing body parts or channels still raise
+  a `KeyError`.
+- `clean_features` drops NaN features, so affected recordings may now be dropped there instead of contributing 0 values.
+
+Example (10 s at 10 Hz, one 3 s event; before / after, with the sampling rate correction above already applied):
+
+| Input                                          | mean distance | ratio_percent | count_per_min |
+| ---------------------------------------------- | ------------- | ------------- | ------------- |
+| `below_threshold`, one NaN outside the event    | -             | 0 → 30.3      | 0 → 6.06      |
+| `below_threshold`, one NaN inside the event     | -             | 0 → 29.3      | 0 → 12.12     |
+| `below_threshold`, constant zero or all NaN     | -             | 0 → NaN       | 0 → NaN       |
+| `euclidean_distance`, one NaN outside the event | 0 → 71.2      | 100 → 30.3    | 6 → 6.06      |
+| `euclidean_distance`, one NaN inside the event  | 0 → 72.2      | 100 → 29.3    | 6 → 12.12     |
+| `euclidean_distance`, all NaN                   | 0 → NaN       | 100 → NaN     | 6 → NaN       |
+
 ### ⚠️ Result correction: `fft_aggregated` / `fft_aggregated_nan_safe` on multi-axis data
 
 Affected feature names: `fft_aggregated_centroid`, `fft_aggregated_variance`, `fft_aggregated_skew` and
@@ -132,51 +206,6 @@ and the `*_norm` variants (see below).
   with one exception: a signal whose samples sum to exactly 0 used to give NaN and now gives its value (e.g.
   `[1, -1] * 32` -> centroid `32.0`; a sine with an integer number of periods sums to ~1e-15, not exactly 0, and was
   already computed).
-
-### ⚠️ Numerical change: event durations and sampling rate (closes #2)
-
-**Features computed with older versions must be recomputed.** This changes the numerical results of
-`static_periods`, `below_threshold` and `euclidean_distance` for every recording, not only for edge cases.
-
-- Event durations are computed from half-open intervals `[start, end)` in seconds: an event that consists of a single
-  sample lasts `1 / sampling_rate`. Before, the end was the time of the last sample *inside* the event, so every
-  duration was one sample too short. For several body parts, `static_periods` additionally lost one more sample per
-  event in the intersection; it is now a mask AND.
-- The real sampling rate is used for `count_per_min`, `ratio_percent` and the recording length. Before, a hard-coded
-  60 Hz was used for the recording length in all three functions, so `count_per_min` and `ratio_percent` were wrong by
-  the factor `60 / sampling_rate` for every non-60-Hz recording (for 10 Hz data ratios above 100 % were possible).
-- **API:** `sampling_rate` (Hz) is now a required parameter of `below_threshold` and `euclidean_distance` (second
-  positional parameter after `body_part`, as already in `static_periods`) and of the helpers
-  `start_end_array_indices_to_time` and `compute_params_from_start_end_time_array`. There is no silent 60 Hz default
-  anymore; a missing sampling rate raises a `TypeError`, a non-positive or non-finite one a `ValueError`. If the
-  index of the data is in seconds (or datetime/timedelta) and its median sample spacing deviates by more than 1 % from
-  `1 / sampling_rate`, a `UserWarning` is issued.
-- `extract_expert_features` has a new optional parameter `sampling_rate`. It is passed to every feature function that
-  has a `sampling_rate` parameter (`static_periods`, `below_threshold`, `euclidean_distance`) unless the parameter dict
-  of the feature already contains it; differing values raise a `ValueError`. Migration:
-
-  ```python
-  extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)
-  # or per feature: {"euclidean_distance": {"body_part": [...], "sampling_rate": 60}}
-  ```
-
-  Dicts that contain a placeholder string for `sampling_rate` must still have it replaced (or removed), otherwise the
-  conflict check raises a `ValueError`.
-- `start_end_array_indices_to_time` no longer modifies its input array and validates its input.
-
-Example (one 2 s event in a 10 s recording; before / after):
-
-| Sampling rate | duration (s) | ratio_percent | count_per_min |
-| ------------- | ------------ | ------------- | ------------- |
-| 10 Hz         | 1.90 → 2.00  | 114.0 → 20.0  | 36 → 6        |
-| 30 Hz         | 1.97 → 2.00  | 39.3 → 20.0   | 12 → 6        |
-| 60 Hz (Xsens) | 1.98 → 2.00  | 19.8 → 20.0   | 6 → 6         |
-| 100 Hz        | 1.99 → 2.00  | 11.9 → 20.0   | 3.6 → 6       |
-
-Old `count_per_min` and `ratio_percent` are scaled by `60 / sampling_rate` (the old recording length was `n / 60`
-instead of `n / fs`). For 60-Hz data (Xsens) only the half-open ends remain: each duration grows by `1 / 60 s`
-(about 17 ms), so `ratio_percent`, `max/mean_duration_sec` increase slightly, `count_per_min` is unchanged, and
-`static_periods` over several body parts additionally gains the previously lost sample per event.
 
 ### ⚠️ Result correction: polynomial coefficient labels and `diff_head_tail` (temporal change features)
 
@@ -226,74 +255,73 @@ correction above.
 Related follow-up issue: [#3](https://github.com/empkins/empkins-macro/issues/3) (NaN and
 constant signals).
 
-### Postural sway: tpcp algorithms with clone-safe children (new API, defaults unchanged)
+### ⚠️ Postural sway: uniform tpcp algorithms (breaking API change, windowed COP results change)
 
-New public classes (all return `self`, results in `output_`, no state kept between runs):
+All postural-sway algorithms now share one interface: configuration in the constructor,
+`apply(data, *, sampling_rate_hz=...)` returns `self`, the result is in `output_`. No state is kept between runs, child
+algorithms are cloned and constructor parameters are never changed. **The old classes, `run` methods and result names
+were removed without a compatibility layer:**
 
-- `empkins_macro.feature_extraction.BaseAlgorithm` (`apply(data, *, sampling_rate_hz=None)`, `output_`).
+| Removed | Use instead |
+|---|---|
+| `CopDistanceCalculation`, `feature_data_["distance"]` | `CopSamplewiseDistanceCalculation`, single column of `output_` |
+| `CopLengthCalculation`, `feature_data_["path_length"]` | `CopPathLengthCalculation`, `output_["data"]` (row `path_length_mm`) |
+| `CopDistanceCalculationSlidingWindow`, `feature_data_["distance_sum"]` | `SlidingWindowComputation(algorithm=CopPathLengthCalculation(), window_size_sec=..., overlap_percent=...)`, `output_["data"]` (see result changes) |
+| `RotarySpectralAnalysis().run(data, rate)`, `rsa_data_` | `.apply(data, sampling_rate_hz=rate)`, `output_` |
+| `PsdFeatureExtraction().run(psd, label)`, `feature_data_["value"]` | `.apply(psd, label=label)`, `output_["data"]` (additional index level `channel`) |
+
+New public classes:
+
+- `empkins_macro.feature_extraction.BaseAlgorithm`: base class with the common interface.
 - `postural_sway.SlidingWindowComputation`: child algorithm in the constructor (tunable via `algorithm__<param>`),
-  cloned for every window.
+  cloned for every window; results in `output_` (index level `window_index`), `windows_` (half-open sample bounds) and
+  `algorithms_`. `drop_incomplete=True` only processes complete windows (default: the last, shorter window is kept).
 - `postural_sway.cop_path`: `CopSamplewiseDistanceCalculation`, `CopPathLengthCalculation`, `CopPathZeroCrossings`,
   `CopBackwardsLeaning`.
 
-New opt-in options (defaults reproduce main):
+New options (defaults reproduce the previous behavior):
 
-- `nan_policy="drop" | "raise"` on the COP distance/path-length/sliding-window classes (default `"drop"`: NaN rows are
-  removed as before; parity with main is pinned in `tests/test_cop_parity.py`). `CopPathZeroCrossings` and
+- `nan_policy="drop" | "raise"` on the COP classes (default `"drop"`: NaN rows are removed). `CopPathZeroCrossings` and
   `CopBackwardsLeaning` are new and default to `"raise"`. `RotarySpectralAnalysis` has
-  `nan_policy="propagate" | "raise"` (default `"propagate"`: NaN input gives a NaN spectrum, as before).
-- `drop_incomplete: bool = False` on `SlidingWindowComputation` and `CopDistanceCalculationSlidingWindow`: by default
-  the last, shorter window is kept as before; `True` only processes complete windows.
-- `RotarySpectralAnalysis`: `apply(data, *, sampling_rate_hz)` next to `run`, `lowpass_cutoff_hz=None` /
-  `bandpass_cutoff_hz=None` skip a filter, `normalization="density"` returns a one-sided PSD (Parseval-consistent).
-  The default `normalization="legacy"` and the filter cascade are unchanged; the wide Zebris frame
-  (`("cop", "both", "total", "x"/"y")` plus further columns, also with named column levels and a float `time` index)
-  still works. Whether the cascade is appropriate remains open
+  `nan_policy="propagate" | "raise"` (default `"propagate"`: NaN input gives a NaN spectrum).
+- `RotarySpectralAnalysis`: `lowpass_cutoff_hz=None` / `bandpass_cutoff_hz=None` skip a filter,
+  `normalization="density"` returns a one-sided PSD (Parseval-consistent). The default `normalization="legacy"` and the
+  filter cascade are unchanged; whether the cascade is appropriate remains open
   ([#6](https://github.com/empkins/empkins-macro/issues/6)).
 - `PsdFeatureExtraction.apply` accepts several channels (`output_` indexed by `channel`, `feature`).
-- `CopPathLengthCalculation(prepro_algo=...)` applies the filter (new API): it runs after the NaN handling, i.e.
-  across the gaps left by `nan_policy="drop"`, and uses the `sampling_rate_hz` given to `apply`.
+- `ButterworthFilter.apply(data, sampling_rate_hz=...)` overrides `fs`.
 - Elapsed time of the `window` baseline of `CopPathZeroCrossings`/`CopBackwardsLeaning` (`reset_origin=True`) is taken
   from a datetime/timedelta index, otherwise computed from the sample position and `sampling_rate_hz`.
 
-Legacy classes `CopDistanceCalculation`, `CopLengthCalculation`, `CopDistanceCalculationSlidingWindow` and
-`PsdFeatureExtraction.run` stay (with `feature_data_`) and are thin wrappers of the new classes. They are
-**deprecated in favor of the new classes**; no warning is emitted yet.
+**Result changes. Windowed COP path lengths, in particular all results computed with `prepro_algo`, must be
+recomputed; do not mix them with stored values:**
 
-Result changes (edge cases only; all default results with finite or NaN-containing COP data are identical to main):
-
-- `PsdFeatureExtraction` with a PSD that contains NaN (e.g. RSA of NaN data): main returned 0.0 Hz for
-  `median_frequency`, `mode_frequency`, `bandwidth_95`, `f25`, `f50`, `f75` and silently dropped `total_power`,
-  `mean_frequency` and `spectral_skewness` (6 rows). Now all 9 features are NaN (9 rows). The 0.0 Hz values were not
-  real results.
-- `PsdFeatureExtraction` with an all-zero PSD: main returned 7 rows with 0.0 values (`mean_frequency` and
+- **`prepro_algo` had no effect before.** `CopDistanceCalculationSlidingWindow(prepro_algo=...)` applied the filter but
+  discarded its output, i.e. all windowed distances were computed on unfiltered data. Example on synthetic data
+  (`cop_xy(2000)`, 60 Hz, 10 s window, 75 % overlap, `ButterworthFilter(N=5, Wn=10, btype="low", fs=60)`), sum of the
+  window sums: 4085.57 before; now 2320.82 if the whole recording is filtered before windowing (recommended, no filter
+  edge effects in the windows) and 2323.67 with `CopPathLengthCalculation(prepro_algo=...)` as child, which filters
+  every window separately (-43 % each; the size depends on the data and filter).
+- **Without filter, the value of a window no longer contains the step from the last sample before the window** (the old
+  class calculated the distances before windowing). Same example without filter: 4085.57 -> 4078.96 (-0.16 %); with 2 s
+  windows on `cop_xy()`: 1022.81 -> 1014.04 (-0.86 %, up to 2.2 % in a single window).
+- **Windows are cut from the original samples.** The old class removed NaN rows first, which shortened the time axis.
+  Example (`with_nan(cop_xy())`, 5 of 500 rows with NaN, 2 s windows): 1024.95 -> 1010.92 (-1.37 %, including the
+  boundary step). With `data.dropna()` as input the windows are the same as before.
+- `prepro_algo` with NaN: leading/trailing NaN rows are trimmed before filtering (`nan_policy="drop"`), NaN inside the
+  recording raise a `ValueError` (filtering across gaps would use a wrong time base): interpolate the gaps first. Data
+  shorter than the `padlen` of the filter and data without valid samples raise a clear `ValueError`.
+- `PsdFeatureExtraction` with a PSD that contains NaN (e.g. RSA of NaN data): before, 0.0 Hz for `median_frequency`,
+  `mode_frequency`, `bandwidth_95`, `f25`, `f50`, `f75`, while `total_power`, `mean_frequency` and `spectral_skewness`
+  were silently dropped (6 rows). Now all 9 features are NaN (9 rows). The 0.0 Hz values were not real results.
+- `PsdFeatureExtraction` with an all-zero PSD: before, 7 rows with 0.0 values (`mean_frequency` and
   `spectral_skewness` missing); now 9 rows, `total_power = 0.0`, all other features NaN.
-- Negative PSD values or a non-uniform frequency grid now raise a `ValueError` (main computed meaningless values).
-- Data that are not longer than one window (`CopDistanceCalculationSlidingWindow`/`SlidingWindowComputation`): main
-  raised a numpy error; now one (possibly shorter) window is processed, or a `ValueError` with
-  `drop_incomplete=True`.
+- Negative PSD values or a non-uniform frequency grid now raise a `ValueError` (before: meaningless values).
+- Data that are not longer than one window: before, a numpy error; now one (possibly shorter) window is processed, or a
+  `ValueError` with `drop_incomplete=True`.
 - `overlap_percent` is always read as percent. Values in `(0, 1]` (read as fraction by biopsykit) emit a
-  `UserWarning`; `overlap_percent=1` raised on main and now means 1 %.
+  `UserWarning`; `overlap_percent=1` raised before and now means 1 %.
 
-Fixes:
-
-- `CopDistanceCalculationSlidingWindow` no longer assigns `self.distance_algo` inside `apply` (violated the tpcp
-  contract: a constructor parameter was changed by running).
-
-Known issue (unchanged, to be fixed separately): `prepro_algo` of `CopDistanceCalculationSlidingWindow` is applied but
-its output is discarded, so it has no effect on the result. Kept for parity with main.
-
-Migration notes for direct users:
-
-- `SlidingWindowComputation`: pass the child as `algorithm=` to the constructor (it is cloned per window, never run
-  itself); results are in `output_` (index level `window_index`), `windows_` (half-open sample bounds) and
-  `algorithms_`.
-- `PsdFeatureExtraction().apply(...)`: `output_` has a `channel` index level. Use `feature_data_` (as `run` did) or
-  `droplevel("channel")` before `groupby(...).apply(...)` patterns that expect only `feature` in the index.
-- `ButterworthFilter.apply(data, sampling_rate_hz=...)` overrides `fs`.
-- `feature_data_` of the legacy classes no longer exists before the first `apply` (main set an empty frame in
-  `__init__`).
-
-Numerics: verified against main 271fbd5 (`tests/test_cop_parity.py`, reference `tests/data/cop_main_reference.json`):
-distances, path lengths (with and without NaN rows), sliding-window sums including the last incomplete window, RSA on
-the wide Zebris frame and PSD features agree to 1e-10 relative tolerance or better.
+Unchanged, verified against main 271fbd5 (`tests/test_cop_parity.py`, reference `tests/data/cop_main_reference.json`):
+sample-wise distances and total path lengths (with and without NaN rows), RSA on the wide Zebris frame and PSD features
+agree to 1e-10 relative tolerance or better. Windowed path lengths agree after subtracting the boundary step.

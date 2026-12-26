@@ -228,3 +228,40 @@ def test_nan_in_float_index_skips_plausibility_check(recwarn):
     data = pd.DataFrame({"x": np.zeros(10)}, index=index)
     compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, 10)
     assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def _ms_rounded_60hz_seconds(n: int = 600) -> np.ndarray:
+    return np.round(np.arange(n) / 60, 3)  # steps of 17/17/16 ms: the median is 17 ms (2 % off), the mean is exact
+
+
+def test_ms_rounded_timestamps_at_60hz_do_not_warn_float_index(recwarn):
+    secs = _ms_rounded_60hz_seconds()
+    assert np.median(np.diff(secs)) == pytest.approx(0.017)  # the case that used to produce a false positive
+    data = pd.DataFrame({"x": np.zeros(len(secs))}, index=secs)
+    compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, 60)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def test_ms_rounded_timestamps_at_60hz_do_not_warn_datetime_index(recwarn):
+    secs = _ms_rounded_60hz_seconds()
+    index = pd.Timestamp("2024-01-01") + pd.to_timedelta(secs, unit="s")
+    data = pd.DataFrame({"x": np.zeros(len(secs))}, index=index)
+    compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, 60)
+    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
+
+
+def test_30hz_data_with_fs_60_still_warns_with_median_and_mean():
+    data = _data(30, 300)
+    with pytest.warns(UserWarning, match=r"median.*mean"):
+        compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, 60)
+
+
+def test_dropped_frames_still_warn():
+    """60 % dropped frames (gaps alternate 2 and 3 frames): median and mean both deviate -> warning.
+
+    A *mean* check alone would also catch this; the median is only needed to let rounded timestamps pass.
+    """
+    kept = np.cumsum(np.tile([2, 3], 100))  # 200 of 500 frames kept = 60 % dropped
+    data = pd.DataFrame({"x": np.zeros(len(kept))}, index=kept / 60)
+    with pytest.warns(UserWarning, match="sample spacing"):
+        compute_params_from_start_end_time_array(pd.DataFrame({"start": [0.0], "end": [0.5]}), data, 60)

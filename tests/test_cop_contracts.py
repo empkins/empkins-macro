@@ -10,8 +10,6 @@ from empkins_macro.feature_extraction.postural_sway.cop_path import (
     CopPathLengthCalculation,
     CopPathZeroCrossings,
     CopBackwardsLeaning,
-    CopDistanceCalculation,
-    CopLengthCalculation,
 )
 from empkins_macro.feature_extraction.postural_sway.frequency import PsdFeatureExtraction
 from empkins_macro.feature_extraction.postural_sway.rsa import RotarySpectralAnalysis
@@ -32,7 +30,6 @@ def test_cop_distance_and_idempotent_preparation(data, expected):
     assert get_results(algo) == {}
     np.testing.assert_allclose(algo.apply(data).output_.iloc[:, 0], expected)
     assert get_results(algo.clone()) == {}
-    np.testing.assert_allclose(CopDistanceCalculation().apply(data).feature_data_.distance, expected)
 
 
 def test_length_clones_child_and_clears_failed_results():
@@ -46,7 +43,6 @@ def test_length_clones_child_and_clears_failed_results():
     with pytest.raises(ValueError, match="finite"):
         algo.apply(pd.DataFrame({"x": [0.0, np.nan]}))
     assert get_results(algo) == {}
-    assert CopLengthCalculation().apply(pd.DataFrame({"x": [0.0, 3.0, 6.0]})).feature_data_.path_length.iloc[0] == 6.0
 
 
 def test_window_child_is_tunable_and_independently_executed():
@@ -83,9 +79,9 @@ def test_psd_single_multichannel_and_zero_power():
     index = pd.Index([0.0, 1.0, 2.0], name="frequency_hz")
     data = pd.DataFrame({"a": [0.0, 2.0, 0.0], "b": [0.0, 0.0, 0.0]}, index=index)
     algo = PsdFeatureExtraction().apply(data)
-    assert algo.output_.loc[("a", "mean_frequency"), "value"] == 1.0
-    assert np.isnan(algo.output_.loc[("b", "mean_frequency"), "value"])
-    assert PsdFeatureExtraction().run(data[["a"]]).feature_data_.loc["total_power", "value"] == 2.0
+    assert algo.output_.loc[("a", "mean_frequency"), "data"] == 1.0
+    assert np.isnan(algo.output_.loc[("b", "mean_frequency"), "data"])
+    assert PsdFeatureExtraction().apply(data[["a"]]).output_.loc[("a", "total_power"), "data"] == 2.0
 
 
 def test_rotary_density_obeys_parseval_and_direction():
@@ -106,3 +102,32 @@ def test_filter_preserves_frame_and_parameters():
     algo.apply(data)
     assert algo.get_params() == before
     pd.testing.assert_index_equal(algo.output_.index, data.index)
+
+
+@pytest.mark.parametrize(
+    "algo",
+    [
+        CopSamplewiseDistanceCalculation(),
+        CopPathLengthCalculation(),
+        CopPathZeroCrossings(),
+        CopBackwardsLeaning(),
+        SlidingWindowComputation(algorithm=CopPathLengthCalculation(), window_size_sec=1),
+        RotarySpectralAnalysis(),
+        PsdFeatureExtraction(),
+        ButterworthFilter(N=2, Wn=2.0, btype="low", fs=60.0),
+    ],
+    ids=lambda algo: type(algo).__name__,
+)
+def test_all_algorithms_share_one_interface(algo):
+    """``apply`` is the only action, takes ``sampling_rate_hz`` by keyword and stores the result in ``output_``."""
+    t = np.arange(300) / 60
+    data = pd.DataFrame({"x": np.sin(2 * np.pi * t), "y": np.cos(2 * np.pi * t)}, index=pd.Index(t, name="time"))
+    if isinstance(algo, CopBackwardsLeaning):
+        data = data[["y"]]
+    elif isinstance(algo, PsdFeatureExtraction):
+        data = data.abs()
+    assert algo._action_methods == ("apply",)
+    assert not hasattr(algo, "run")
+    assert algo.apply(data, sampling_rate_hz=60.0) is algo
+    assert isinstance(algo.output_, pd.DataFrame)
+    assert not {"feature_data_", "rsa_data_"} & set(get_results(algo))
