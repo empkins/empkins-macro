@@ -6,11 +6,11 @@
 
 - `MotionFeatureExtractor` (`empkins_macro.feature_extraction`): tpcp algorithm that computes generic or expert
   features from a feature dictionary (`feature_dict`, `feature_type="generic" | "expert"`). `extract(data, *, system,
-  sampling_rate=None)` returns `self`; the result is in `features_` and is cleared at the start of every run. It only
+  sampling_rate_hz=None)` returns `self`; the result is in `features_` and is cleared at the start of every run. It only
   orchestrates the existing feature functions, so the results are identical to calling them directly (pinned by parity
-  tests). `sampling_rate` follows the semantics of `extract_expert_features` (injected into features that have such a
-  parameter, conflict with the parameter dict raises a `ValueError`, no default). `system` is validated against
-  `typing.get_args(MOTION_CAPTURE_SYSTEM)`, so every system known to `empkins-io` (e.g. `mediapipe`) is accepted.
+  tests). `sampling_rate_hz` follows the semantics of `sampling_rate` in `extract_expert_features` (injected into
+  features that have such a parameter, conflict with the parameter dict raises a `ValueError`, no default). `system` is
+  validated against `typing.get_args(MOTION_CAPTURE_SYSTEM)`, so every system known to `empkins-io` (e.g. `mediapipe`) is accepted.
 - `generic.__all__` lists the public generic feature functions.
 
 ### Changed

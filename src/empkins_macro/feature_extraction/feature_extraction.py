@@ -116,7 +116,7 @@ def extract_expert_features(
     from empkins_macro.feature_extraction._extractor import MotionFeatureExtractor
 
     extractor = MotionFeatureExtractor(feature_dict=feature_dict, feature_type="expert")
-    return extractor.extract(data, system=system, sampling_rate=sampling_rate).features_
+    return extractor.extract(data, system=system, sampling_rate_hz=sampling_rate).features_
 
 
 def extract_spatio_temporal_features(
