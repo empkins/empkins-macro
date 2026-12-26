@@ -41,6 +41,103 @@ feature_set.to_config("used_features.yaml")  # all parameters, including default
 The motion capture system and the sampling rate describe the recording and are passed to `extract`. Files are read
 according to YAML 1.2 (`5e-5` is a number, `yes`/`no`/`on`/`off` are strings), and duplicate keys are an error.
 
+## Motion features in Python
+
+The same classes can be used directly. The generic (statistical and spectral) features are combined in
+`GenericFeatures`, its docstring lists all of them. The expert features are `StaticPeriods`, `BelowThreshold`,
+`EuclideanDistance`, `Flexion`, `RangeOfMotion` and `AbsoluteMovement`.
+
+```python
+from empkins_macro.feature_extraction import GenericFeatures, MotionFeatureSet
+from empkins_macro.feature_extraction.body_posture_expert import StaticPeriods
+
+static = StaticPeriods(body_parts=["Head", ["LeftHand", "RightHand"]], data_format="mvnx_segment", channel="vel")
+static.extract(data, system="xsens", sampling_rate_hz=60)
+static.features_  # one result for the head and one for both hands together
+static.periods_  # start and end of every static period
+
+velocity = GenericFeatures(
+    ["mean_norm", "std_norm"], data_format="mvnx_segment", channels=["vel"], body_parts=["Head", "LeftHand"]
+)
+feature_set = MotionFeatureSet([("static", static), ("velocity", velocity)])
+features = feature_set.extract(data, system="xsens", sampling_rate_hz=60).features_
+```
+
+Every parameter of a feature set can be changed by the name of the feature, e.g. for a parameter search:
+
+```python
+import pandas as pd
+
+results = {}
+for threshold in [1e-5, 1e-4, 1e-3]:
+    candidate = feature_set.clone().set_params(features__static__threshold=threshold)
+    results[threshold] = candidate.extract(data, system="xsens", sampling_rate_hz=60).features_
+results = pd.concat(results, names=["threshold"])
+```
+
+## Migration from feature dictionaries
+
+`extract_generic_features`, `extract_expert_features` and the feature functions were removed. Every parameter dictionary
+becomes one named entry of a configuration file. The values and the labels in the output stay the same. For example,
+these two dictionaries
+
+```json
+{"mean_norm": {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head", "LeftHand"]}}}
+```
+
+```json
+{
+  "static_periods": {
+    "data_format": "mvnx_segment", "channel": "vel", "body_part": ["LeftHand", "RightHand"],
+    "sampling_rate": 60, "overlap_percent": 50
+  },
+  "euclidean_distance": {
+    "data_format": "mvnx_segment", "channel": "pos", "body_part": ["LeftHand", "Head"], "distance_thres": 0.2
+  }
+}
+```
+
+become one file, and the sampling rate is passed to `extract`:
+
+```yaml
+features:
+  velocity:
+    type: GenericFeatures
+    features: [mean_norm]
+    data_format: mvnx_segment
+    channels: [vel]
+    body_parts: [Head, LeftHand] # two results
+  static_hands:
+    type: StaticPeriods
+    data_format: mvnx_segment
+    channel: vel
+    body_parts: [[LeftHand, RightHand]] # one group
+    overlap_fraction: 0.5
+  hand_to_head:
+    type: EuclideanDistance
+    data_format: mvnx_segment
+    channel: pos
+    pairs: [[LeftHand, Head]]
+    distance_thres: 0.2
+```
+
+| Before | Now |
+| --- | --- |
+| `extract_generic_features`, `extract_expert_features` | `MotionFeatureSet.from_config("features.yaml").extract(...).features_` |
+| `static_periods`, `below_threshold`, `euclidean_distance`, `flexion`, `range_of_motion`, `absolute_movement` | `type: StaticPeriods`, `BelowThreshold`, `EuclideanDistance`, `Flexion`, `RangeOfMotion`, `AbsoluteMovement` |
+| `mean`, `std_norm`, ... (one entry per feature) | `type: GenericFeatures` with `features: [mean, std_norm]` |
+| `param_dict: {vel: [A, B]}` (generic: two results) | `channels: [vel]`, `body_parts: [A, B]` |
+| `param_dict: {vel: [[A, B]]}` (generic: one group) | `channels: [vel]`, `body_parts: [[A, B]]` |
+| `param_dict: {vel: [A], pos: [B]}` (different body parts per channel) | one entry per channel |
+| `body_part: [A, B]` (static periods, below threshold, absolute movement: one group) | `body_parts: [[A, B]]` |
+| `body_part: A` or `[A]` | `body_parts: [A]` |
+| `body_part: [A, B]` (Euclidean distance) | `pairs: [[A, B]]` |
+| no `body_part` (absolute movement) | `body_parts: [TotalBody]` |
+| `overlap_percent: 50` or `0.5` | `overlap_fraction: 0.5` |
+| `sampling_rate: 60` | `extract(data, system="xsens", sampling_rate_hz=60)` |
+| list of parameter dictionaries for one feature | one named entry per dictionary |
+| `suffix`, `min_distance_cutoff`, `axis` (except for flexion), `data_format` of absolute movement | removed: no effect on the values (`suffix` and `axis` only changed the labels) |
+
 ## Development
 
 Requires Python 3.10 or newer and [uv](https://docs.astral.sh/uv/).
@@ -65,11 +162,10 @@ To add a dependency, use `uv add <package>`; after metadata changes run `uv lock
 
 ## Result correction (see [CHANGELOG](CHANGELOG.md))
 
-`static_periods`, `below_threshold` and `euclidean_distance` no longer report "100 % of the recording" when nothing is
+The features `static_periods`, `below_threshold` and `euclidean_distance` no longer report "100 % of the recording" when nothing is
 detected (BioPsyKit < 0.15 bug); they return `count_per_min = 0`, `ratio_percent = 0` and NaN durations. Recompute
-features that were created with older versions. Event durations are now half-open and use the real sampling rate
-(required parameter `sampling_rate`, e.g. `extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)`;
-see CHANGELOG). Missing samples (NaN) no longer invalidate `below_threshold` and `euclidean_distance`; if the result is
+features that were created with older versions. Event durations are now half-open and use the real sampling rate (the
+required argument `sampling_rate_hz` of `extract`, see CHANGELOG). Missing samples (NaN) no longer invalidate `below_threshold` and `euclidean_distance`; if the result is
 undefined (no valid sample, or a constant-zero signal in `below_threshold`), all features are NaN instead of 0 % or 100 %.
 
 ## Dependencies
