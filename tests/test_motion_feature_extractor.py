@@ -1,7 +1,9 @@
 """``MotionFeatureExtractor`` orchestrates the existing feature functions without changing their results."""
 
+import importlib.util
 import inspect
 from copy import deepcopy
+from pathlib import Path
 from typing import get_args
 from unittest.mock import patch
 
@@ -18,6 +20,8 @@ from empkins_macro.feature_extraction import (
     generic,
 )
 from empkins_macro.feature_extraction import body_posture_expert as expert
+from empkins_macro.feature_extraction import _utils
+from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, calculate_generic
 
 from ._threshold_cases import BELOW_CASES, BELOW_THRESHOLD, make_below_data
 
@@ -252,3 +256,113 @@ def test_wrappers_raise_value_error_for_unknown_system_and_feature(motion):
         extract_expert_features(motion, {"nope": {}}, "xsens", sampling_rate=10)
     with pytest.raises(ValueError, match="Unknown generic feature"):
         extract_generic_features(motion, {"nope": {}}, "xsens")
+
+
+# --- central feature registry -----------------------------------------------------------------------------------
+
+# The reference was generated on macOS/arm64, where it matches the pre-registry code bit for bit. Summation and FFT
+# kernels differ in the last bits between platforms (e.g. Linux CI), so the stored reference is compared with a
+# tolerance far below any real change; exact equality is asserted against direct calls in the parity tests above.
+RTOL = 1e-9  # skew/variance of the FFT cancel strongly: relative deviations of ~3e-12 occur on Linux
+ATOL = 1e-12
+DATA_DIR = Path(__file__).parent / "data"
+REFERENCE_CONFIGS = {
+    "single": {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis"]}},
+    "ordered_groups": {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head", "Pelvis"], "pos": ["Head"]}},
+}
+
+
+def _reference_generator():
+    spec = importlib.util.spec_from_file_location("make_generic_reference", DATA_DIR / "make_generic_reference.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_motion_fixture_is_the_one_the_reference_was_generated_with(motion):
+    pd.testing.assert_frame_equal(motion, _reference_generator().make_motion(), check_exact=True)
+
+
+def _reference():
+    """Output of the public generic functions before the registry existed, see ``tests/data``."""
+    path = DATA_DIR / "generic_reference.csv"
+    return pd.read_csv(path, float_precision="round_trip", index_col=list(range(7)))
+
+
+@pytest.mark.parametrize("feature", generic.__all__)
+def test_generic_output_is_bit_identical_to_pre_registry_reference(feature, motion):
+    reference = _reference().loc[feature]
+    for config_name, config in REFERENCE_CONFIGS.items():
+        expected = reference.loc[config_name]
+        public = getattr(generic, feature)(data=motion, system="xsens", **config)
+        extracted = MotionFeatureExtractor(feature_dict={feature: config}).extract(motion, system="xsens").features_
+        pd.testing.assert_frame_equal(public, expected, rtol=RTOL, atol=ATOL, check_dtype=False)
+        pd.testing.assert_series_equal(
+            public.dtypes, _direct(generic, "generic", motion, {feature: config}).dtypes, check_exact=True
+        )
+        pd.testing.assert_frame_equal(
+            extracted.droplevel("feature_type").sort_index(),
+            expected.sort_index(),
+            rtol=RTOL,
+            atol=0,
+            check_dtype=False,
+        )
+
+
+def test_registry_covers_exactly_the_public_generic_features():
+    assert sorted(GENERIC_FEATURES) == sorted(generic.__all__)
+
+
+def test_calculate_generic_unknown_feature_raises_value_error(motion):
+    with pytest.raises(ValueError, match="Unknown generic feature: 'nope'"):
+        calculate_generic("nope", motion, "mvnx_segment", {"pos": ["Pelvis"]}, system="xsens")
+
+
+@pytest.mark.parametrize(
+    "param_dict", [{"pos": ["Nobody"]}, {"no_channel": ["Pelvis"]}], ids=["unknown_body_part", "unknown_channel"]
+)
+def test_unknown_group_selection_raises_value_error(motion, param_dict):
+    config = {"mean": {"data_format": "mvnx_segment", "param_dict": param_dict}}
+    with pytest.raises(ValueError, match="expected to have the following columns"):
+        MotionFeatureExtractor(feature_dict=config).extract(motion, system="xsens")
+    with pytest.raises(ValueError, match="expected to have the following columns"):
+        generic.mean(motion, "mvnx_segment", param_dict, system="xsens")
+
+
+def test_unknown_data_format_raises_value_error(motion):
+    config = {"mean": {"data_format": "nope", "param_dict": {"pos": ["Pelvis"]}}}
+    with pytest.raises(ValueError, match="nope"):
+        MotionFeatureExtractor(feature_dict=config).extract(motion, system="xsens")
+
+
+def test_selection_is_validated_once_per_run_for_identical_parameters(motion):
+    params = {"data_format": "mvnx_segment", "param_dict": {"pos": ["Pelvis", "Head"]}}
+    other = {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head"]}}
+    with patch.object(_utils, "_sanitize_multicolumn_input", wraps=_utils._sanitize_multicolumn_input) as select:
+        MotionFeatureExtractor(feature_dict={"mean": params, "std": params, "max_val": params}).extract(
+            motion, system="xsens"
+        )
+        assert select.call_count == 1
+        MotionFeatureExtractor(feature_dict={"mean": [params, other], "std": [other, params]}).extract(
+            motion, system="xsens"
+        )
+        assert select.call_count == 1 + 2  # one per distinct parameter set, a new run starts with an empty cache
+
+
+def test_cached_selection_does_not_change_order_of_output_rows(motion):
+    """Rows follow the order of ``param_dict`` (channels, then groups), with and without the shared cache."""
+    params = {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head", "Pelvis"], "pos": ["Pelvis", "Head"]}}
+    expected = pd.concat(
+        [generic.mean(motion, system="xsens", **params), generic.std(motion, system="xsens", **params)]
+    )
+    result = MotionFeatureExtractor(feature_dict={"mean": params, "std": params}).extract(motion, system="xsens")
+    cache = {}
+    unsorted = pd.concat(
+        [calculate_generic(name, motion, system="xsens", selection_cache=cache, **params) for name in ("mean", "std")]
+    )
+    pd.testing.assert_frame_equal(unsorted, expected, check_exact=True)
+    pd.testing.assert_frame_equal(
+        result.features_, _direct(generic, "generic", motion, {"mean": params, "std": params})
+    )
+    first_block = unsorted.index.droplevel(["type", "metric", "axis"]).unique().tolist()[:4]
+    assert first_block == [("Head", "vel"), ("Pelvis", "vel"), ("Pelvis", "pos"), ("Head", "pos")]

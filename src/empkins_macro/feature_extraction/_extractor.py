@@ -10,6 +10,8 @@ from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPT
 from tpcp import Algorithm, make_action_safe
 from typing_extensions import Self
 
+from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, calculate_generic
+
 FEATURE_TYPE = Literal["generic", "expert"]
 
 
@@ -107,6 +109,8 @@ class MotionFeatureExtractor(Algorithm):
             raise ValueError(f"Unknown motion capture system: {system!r}. Supported: {get_args(MOTION_CAPTURE_SYSTEM)}")
 
         registry = self._registry()
+        # Validated column selections are shared by all generic features of this run (same data, same parameters).
+        selection_cache: dict[tuple, dict[tuple, tuple]] = {}
         # Shallow copy: the values are shared (bit-identical results, no memory-layout change); only the index of the
         # copy is replaced, so the caller's data stay untouched.
         work = data.copy(deep=False)
@@ -126,30 +130,45 @@ class MotionFeatureExtractor(Algorithm):
             for entry in entries:
                 if not isinstance(entry, Mapping):
                     raise TypeError(f"Parameters for {name!r} must be mappings")
-                outputs.append(self._compute_entry(registry[name], name, work, system, entry, sampling_rate_hz))
+                outputs.append(self._compute(registry, name, work, system, entry, sampling_rate_hz, selection_cache))
 
         features = pd.concat({self.feature_type: pd.concat(outputs)}, names=["feature_type"]).sort_index()
         self.features_ = features
         return self
 
-    def _registry(self) -> dict[str, Any]:
-        """Return the public feature functions of the configured feature type by name."""
-        if self.feature_type == "generic":
-            from empkins_macro.feature_extraction import generic as module
-        else:
-            from empkins_macro.feature_extraction import body_posture_expert as module
-        return {name: getattr(module, name) for name in module.__all__}
-
-    @staticmethod
-    def _compute_entry(
-        func: Callable[..., pd.DataFrame],
+    def _compute(
+        self,
+        registry: Mapping[str, Any],
         name: str,
         data: pd.DataFrame,
         system: MOTION_CAPTURE_SYSTEM,
         params: Mapping[str, Any],
         sampling_rate_hz: float | None,
+        selection_cache: dict[tuple, dict[tuple, tuple]],
     ) -> pd.DataFrame:
-        """Call one feature function with one parameter dictionary, injecting ``sampling_rate`` if applicable."""
+        """Compute one feature with one parameter dictionary through the generic registry or the expert functions."""
+        if self.feature_type == "generic":
+            return calculate_generic(name, data, system=system, selection_cache=selection_cache, **params)
+        func = registry[name]
+        return func(data=data, system=system, **self._with_sampling_rate(func, name, params, sampling_rate_hz))
+
+    def _registry(self) -> Mapping[str, Any]:
+        """Return the available features of the configured feature type by name.
+
+        For generic features this is the central specification registry (the public functions are thin wrappers of
+        it), for expert features the public functions of :mod:`empkins_macro.feature_extraction.body_posture_expert`.
+        """
+        if self.feature_type == "generic":
+            return GENERIC_FEATURES
+        from empkins_macro.feature_extraction import body_posture_expert as module
+
+        return {name: getattr(module, name) for name in module.__all__}
+
+    @staticmethod
+    def _with_sampling_rate(
+        func: Callable[..., pd.DataFrame], name: str, params: Mapping[str, Any], sampling_rate_hz: float | None
+    ) -> dict[str, Any]:
+        """Return a copy of ``params`` with ``sampling_rate`` injected if ``func`` accepts it."""
         params = dict(params)
         if sampling_rate_hz is not None and "sampling_rate" in signature(func).parameters:
             if params.get("sampling_rate", sampling_rate_hz) != sampling_rate_hz:
@@ -158,4 +177,4 @@ class MotionFeatureExtractor(Algorithm):
                     f"to extract(), but the parameter dict contains sampling_rate={params['sampling_rate']}."
                 )
             params["sampling_rate"] = sampling_rate_hz
-        return func(data=data, system=system, **params)
+        return params

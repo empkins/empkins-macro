@@ -186,16 +186,20 @@ def test_nan_safe_without_complete_section_gives_nan():
 
 @pytest.mark.parametrize("name", ["fft_aggregated", "fft_aggregated_nan_safe"])
 def test_generic_wrappers_pass_one_aggregate_per_call(name, monkeypatch):
-    from empkins_macro.feature_extraction import base_functions, generic
+    from dataclasses import replace
+
+    from empkins_macro.feature_extraction import generic
+    from empkins_macro.feature_extraction._registry import GENERIC_FEATURES
 
     seen = []
-    original = getattr(base_functions, name)
+    spec = GENERIC_FEATURES[name]
 
     def spy(data, param=None):
         seen.append(param)
-        return original(data, param)
+        return spec.calculator(data, param)
 
-    monkeypatch.setattr(base_functions, name, spy)
+    # the calculators are bound in the central registry, not looked up in ``base_functions`` at call time
+    monkeypatch.setitem(GENERIC_FEATURES, name, replace(spec, calculator=spy))
     getattr(generic, name)(_frame(_signal()), "mvnx_segment", {"vel": ["Head"]}, system="xsens")
     assert seen == AGGREGATES
 
