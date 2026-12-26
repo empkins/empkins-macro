@@ -230,7 +230,7 @@ def test_recording_without_samples():
 def test_use_in_a_feature_set():
     motion = make_motion()
     generic = _generic()
-    static = StaticPeriods(body_part="Head", data_format="mvnx_segment", channel="vel")
+    static = StaticPeriods(body_parts=["Head"], data_format="mvnx_segment", channel="vel")
     feature_set = MotionFeatureSet([("generic", generic), ("static_head", static)])
     result = feature_set.extract(motion, system="xsens", sampling_rate_hz=60).features_
     assert set(result.index.unique("feature_type")) == {"generic", "expert"}
