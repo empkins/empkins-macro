@@ -19,20 +19,32 @@ def euclidean_distance(
     data_format: str | None = "global_pose",
     channel: str | None = "pos_global",
 ) -> pd.DataFrame:
+    """Compute the sample-wise Euclidean distance between two body parts.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion capture data.
+    body_part : sequence of str
+        The two body parts.
+    data_format : str, optional
+        Data format (column level) to use.
+    channel : str, optional
+        Channel (column level) to use.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Distance in the column ``"data"``. A sample in which any axis of either body part is NaN has the distance NaN.
+        If an axis exists for only one of the body parts, all distances are NaN.
+    """
     _assert_len_list(body_part, 2)
     # assert all(part in get_all_body_parts(system="xsens") for part in body_part)
 
-    data = data.loc[:, pd.IndexSlice[data_format, body_part, channel, :]]
-    # compute axis-wise difference
-
-    column_levels_old = data.columns.names
-    axis_levels = data.columns.get_level_values("axis")
-    data = pd.concat(
-        {key: data.xs(key, level="axis", axis=1).diff(axis=1).dropna(axis=1) for key in axis_levels},
-        axis=1,
-        names=["axis"],
-    )
-    data = data.reorder_levels(column_levels_old, axis=1)
+    # compute axis-wise difference; an axis that is missing for one body part becomes NaN by the column alignment
+    parts = [data.loc[:, pd.IndexSlice[data_format, [part], channel, :]] for part in body_part]
+    first, second = (part.set_axis(part.columns.get_level_values("axis"), axis=1) for part in parts)
+    data = second - first
 
     # distance = l2 norm
     distance = pd.DataFrame(np.linalg.norm(data, axis=1), index=data.index, columns=["data"])

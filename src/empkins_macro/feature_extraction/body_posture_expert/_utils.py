@@ -76,34 +76,43 @@ def _warn_if_index_mismatch(data: pd.DataFrame, sampling_rate: float) -> None:
         diffs = np.diff(index.to_numpy(dtype=float))
     else:  # integer / RangeIndex: sample numbers, no time information
         return
-    spacing = float(np.median(diffs))
-    if not np.isfinite(spacing) or spacing <= 0:
+    median, mean = float(np.median(diffs)), float(np.mean(diffs))
+    if not (np.isfinite(median) and np.isfinite(mean)) or median <= 0 or mean <= 0:
         return  # NaN in the index or no usable time information: no plausibility statement possible
-    if not np.isclose(spacing, 1 / sampling_rate, rtol=0.01):
+    expected = 1 / sampling_rate
+    # Both statistics must deviate: timestamps rounded to milliseconds (e.g. 17/16/17 ms at 60 Hz) shift the median
+    # but not the mean spacing, and are still consistent with the given rate.
+    if not np.isclose(median, expected, rtol=0.01) and not np.isclose(mean, expected, rtol=0.01):
         warnings.warn(
-            f"The median sample spacing of the data index ({spacing:.6g} s, i.e. {1 / spacing:.6g} Hz) does not match "
-            f"the given sampling_rate ({sampling_rate:g} Hz, i.e. {1 / sampling_rate:.6g} s). Durations, counts and "
-            "ratios are computed with the given sampling_rate.",
+            f"The sample spacing of the data index (median {median:.6g} s, mean {mean:.6g} s, i.e. about "
+            f"{1 / mean:.6g} Hz) does not match the given sampling_rate ({sampling_rate:g} Hz, i.e. {expected:.6g} s). "
+            "Durations, counts and ratios are computed with the given sampling_rate.",
             UserWarning,
             stacklevel=3,
         )
 
 
 def compute_params_from_start_end_time_array(
-    start_end: pd.DataFrame, data: pd.DataFrame, sampling_rate: float
+    start_end: pd.DataFrame | None, data: pd.DataFrame, sampling_rate: float, n_valid_samples: int | None = None
 ) -> pd.Series:
     """Compute count, ratio and duration statistics of events.
 
     Parameters
     ----------
-    start_end : :class:`~pandas.DataFrame`
-        Events with columns ``start`` and ``end`` in seconds (half-open intervals).
+    start_end : :class:`~pandas.DataFrame` or None
+        Events with columns ``start`` and ``end`` in seconds (half-open intervals). An empty DataFrame means that no
+        event was detected (count and ratio are 0, durations are NaN). ``None`` means that events are undefined for
+        this input, e.g., because it contains no valid sample (all features are NaN).
     data : :class:`~pandas.DataFrame`
         Data the events were detected in; its length defines the recording length.
     sampling_rate : float
         Sampling rate of ``data`` in Hz (required). The recording length is ``len(data) / sampling_rate``. If the
-        index of ``data`` is in seconds (float) or a datetime/timedelta index, a ``UserWarning`` is issued when its
-        median sample spacing deviates by more than 1 % from ``1 / sampling_rate``.
+        index of ``data`` is in seconds (float) or a datetime/timedelta index, a ``UserWarning`` is issued when both its
+        median and its mean sample spacing deviate by more than 1 % from ``1 / sampling_rate`` (timestamps rounded to
+        milliseconds therefore do not warn).
+    n_valid_samples : int, optional
+        Number of samples without missing values. If given, ``count_per_min`` and ``ratio_percent`` refer to the valid
+        duration ``n_valid_samples / sampling_rate`` instead of the recording length. All features are NaN if it is 0.
 
     Returns
     -------
@@ -112,7 +121,12 @@ def compute_params_from_start_end_time_array(
     """
     sampling_rate = _check_sampling_rate(sampling_rate)
     _warn_if_index_mismatch(data, sampling_rate)
-    data_len = len(data) / sampling_rate
+    data_len = (len(data) if n_valid_samples is None else n_valid_samples) / sampling_rate
+    if start_end is None or n_valid_samples == 0:
+        return pd.Series(
+            np.nan,
+            index=["count_per_min", "ratio_percent", "max_duration_sec", "mean_duration_sec", "std_duration_sec"],
+        )
     if len(start_end) == 0:
         # no period detected at all: explicit values with the same output form
         return pd.Series(

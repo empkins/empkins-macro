@@ -41,7 +41,13 @@ def euclidean_distance(
     Returns
     -------
     :class:`~pandas.DataFrame`
-        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``, preceded by the mean and std of the distance.
+        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``, preceded by the mean and std
+        of the distance. All of them are NaN if there is no sample with a valid distance.
+
+    Notes
+    -----
+    Samples in which any axis of either body part is NaN are ignored for the mean and std. They split periods, and
+    ``count_per_min`` and ``ratio_percent`` refer only to the duration of the valid samples.
     """
     name = "euclidean_distance"
     if kwargs.get("suffix", False):
@@ -53,7 +59,8 @@ def euclidean_distance(
     out_generic = pd.Series(result_dict)
 
     start_end = _euclidean_distance_threshold(dist, distance_thres, sampling_rate)
-    out = compute_params_from_start_end_time_array(start_end, data, sampling_rate)
+    n_valid = int(np.isfinite(dist["data"]).sum())
+    out = compute_params_from_start_end_time_array(start_end, data, sampling_rate, n_valid)
     out = pd.concat([out_generic, out])
 
     out = {("_".join(body_part), name, channel, axis): out}
