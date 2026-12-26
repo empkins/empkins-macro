@@ -49,8 +49,8 @@ def below_threshold(
 
     Notes
     -----
-    Samples in which any axis is NaN are ignored for the maximum and count as "not below the threshold". They split
-    periods and remain part of the recording length.
+    Samples in which any axis is NaN are ignored for the maximum. They split periods, and ``count_per_min`` and
+    ``ratio_percent`` refer only to the duration of the valid samples (all axes of all body parts available).
     """
     name = "below_threshold"
     if kwargs.get("suffix", False):
@@ -59,7 +59,9 @@ def below_threshold(
     body_part_name, body_part = _extract_body_part(system=system, body_parts=body_part)
     start_end_below = _below_threshold_per_body_part(data, data_format, body_part, channel, threshold, sampling_rate)
 
-    out = compute_params_from_start_end_time_array(start_end_below, data, sampling_rate)
+    data_used = data.loc[:, pd.IndexSlice[data_format, list(body_part), channel, :]]
+    n_valid = int(np.isfinite(data_used.to_numpy(dtype=float)).all(axis=1).sum())
+    out = compute_params_from_start_end_time_array(start_end_below, data, sampling_rate, n_valid)
     out = {(body_part_name, name, channel, axis): out}
     out = pd.concat(out, names=_INDEX_LEVELS)
     out = out.reorder_levels(_INDEX_LEVELS_OUT)

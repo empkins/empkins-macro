@@ -93,7 +93,7 @@ def _warn_if_index_mismatch(data: pd.DataFrame, sampling_rate: float) -> None:
 
 
 def compute_params_from_start_end_time_array(
-    start_end: pd.DataFrame | None, data: pd.DataFrame, sampling_rate: float
+    start_end: pd.DataFrame | None, data: pd.DataFrame, sampling_rate: float, n_valid_samples: int | None = None
 ) -> pd.Series:
     """Compute count, ratio and duration statistics of events.
 
@@ -110,6 +110,9 @@ def compute_params_from_start_end_time_array(
         index of ``data`` is in seconds (float) or a datetime/timedelta index, a ``UserWarning`` is issued when both its
         median and its mean sample spacing deviate by more than 1 % from ``1 / sampling_rate`` (timestamps rounded to
         milliseconds therefore do not warn).
+    n_valid_samples : int, optional
+        Number of samples without missing values. If given, ``count_per_min`` and ``ratio_percent`` refer to the valid
+        duration ``n_valid_samples / sampling_rate`` instead of the recording length. All features are NaN if it is 0.
 
     Returns
     -------
@@ -118,8 +121,8 @@ def compute_params_from_start_end_time_array(
     """
     sampling_rate = _check_sampling_rate(sampling_rate)
     _warn_if_index_mismatch(data, sampling_rate)
-    data_len = len(data) / sampling_rate
-    if start_end is None:
+    data_len = (len(data) if n_valid_samples is None else n_valid_samples) / sampling_rate
+    if start_end is None or n_valid_samples == 0:
         return pd.Series(
             np.nan,
             index=["count_per_min", "ratio_percent", "max_duration_sec", "mean_duration_sec", "std_duration_sec"],

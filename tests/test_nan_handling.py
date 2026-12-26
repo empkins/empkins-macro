@@ -17,11 +17,12 @@ from ._threshold_cases import SAMPLING_RATE, make_below_data, make_euclid_data
 _NAN = float("nan")
 EVENT = (20, 50)
 PERIOD_METRICS = ["count_per_min", "ratio_percent", "max_duration_sec", "mean_duration_sec", "std_duration_sec"]
+VALID_SEC = 9.9  # 99 of 100 samples; count and ratio refer to the valid duration
 # NaN sample -> period features
 PERIODS = {
-    "outside_event": (70, [6.0, 30.0, 3.0, 3.0, _NAN]),
+    "outside_event": (70, [60 / VALID_SEC, 100 * 3.0 / VALID_SEC, 3.0, 3.0, _NAN]),
     # the NaN sample splits the event into [20, 30) and [31, 50)
-    "inside_event": (30, [12.0, 29.0, 1.9, 1.45, np.std([1.0, 1.9], ddof=1)]),
+    "inside_event": (30, [120 / VALID_SEC, 100 * 2.9 / VALID_SEC, 1.9, 1.45, np.std([1.0, 1.9], ddof=1)]),
 }
 
 
@@ -50,6 +51,28 @@ def test_below_threshold_undefined(value, parts):
     result = _below(data, parts)
     assert list(result.index.get_level_values("metric")) == PERIOD_METRICS
     assert result.isna().all()
+
+
+def test_long_gap_does_not_bias_ratio():
+    """Below the threshold in half of the valid samples: 50 %, independent of the length of the gap."""
+    below = make_below_data({"a": [(0, 20)]})
+    below.iloc[40:] = np.nan
+    euclid = make_euclid_data([(0, 20)])
+    euclid.iloc[40:] = np.nan
+    expected = [15.0, 50.0, 2.0, 2.0, _NAN]
+    assert list(_below(below, ["a"])) == pytest.approx(expected, nan_ok=True)
+    assert list(_euclid(euclid))[2:] == pytest.approx(expected, nan_ok=True)
+
+
+def test_below_threshold_valid_samples_of_several_body_parts():
+    """Only samples that are valid for all body parts count; without any common one the result is undefined."""
+    data = make_below_data({"a": [(40, 50)], "b": [(40, 50)]})
+    data.iloc[:20, :3] = np.nan
+    data.iloc[80:, 3:] = np.nan
+    assert list(_below(data, ["a", "b"])) == pytest.approx([10.0, 100 / 6, 1.0, 1.0, _NAN], nan_ok=True)
+    data.iloc[:50, :3] = np.nan
+    data.iloc[50:, 3:] = np.nan
+    assert _below(data, ["a", "b"]).isna().all()
 
 
 def test_below_threshold_constant_nonzero_is_never_below():
