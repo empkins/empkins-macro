@@ -23,11 +23,10 @@ class StrideDetection(_AlgorithmWithResults):
 
     The computation runs in explicit actions (the constructor only stores parameters):
 
-    - :meth:`detect` finds the strides and walking bouts of both feet,
-    - :meth:`calc_spatio_temporal_features` computes the gait parameters of the detected strides,
-    - :meth:`extract` runs both.
+    - :meth:`detect` only finds the strides and walking bouts of both feet,
+    - :meth:`extract` also computes the gait parameters of the detected strides.
 
-    All actions return ``self``; results are stored in attributes with a trailing underscore and are removed at the
+    Both actions return ``self``; results are stored in attributes with a trailing underscore and are removed at the
     start of every action (also after a failed run).
 
     Parameters
@@ -72,7 +71,7 @@ class StrideDetection(_AlgorithmWithResults):
     walking_bouts_: dict[str, pd.DataFrame]
     features_: pd.DataFrame
 
-    _action_methods = ("detect", "extract", "calc_spatio_temporal_features")
+    _action_methods = ("detect", "extract")
 
     def __init__(
         self,
@@ -139,14 +138,17 @@ class StrideDetection(_AlgorithmWithResults):
         Returns
         -------
         Self
-            The instance with all results of :meth:`detect` and ``features_``. If the run fails, no result remains.
+            The instance with all results of :meth:`detect` and ``features_`` (empty if a foot has no stride). If the
+            run fails, no result remains. A ``UserWarning`` is issued if the time index has gaps (largest step > 1.5
+            sample periods): ``gait_velocity`` and ``cadence`` are derived from sample counts and would be biased.
         """
         try:
             self.detect(data, sampling_rate_hz=sampling_rate_hz)
-            return self.calc_spatio_temporal_features(sampling_rate_hz=sampling_rate_hz)
+            self._calc_spatio_temporal_features()
         except Exception:
             self._clear_results()
             raise
+        return self
 
     @property
     def gait_data(self) -> pd.DataFrame:
@@ -163,43 +165,10 @@ class StrideDetection(_AlgorithmWithResults):
         """Segment data of the (time-index normalized) input."""
         return self.data_["mvnx_segment"]
 
-    @make_action_safe
-    def calc_spatio_temporal_features(self, sampling_rate_hz: float | None = None) -> Self:
-        """Calculate the spatio-temporal gait parameters of the strides found by :meth:`detect`.
-
-        Parameters
-        ----------
-        sampling_rate_hz : float, optional
-            Sampling rate in Hz used to convert the stride event times (seconds) into samples. Defaults to the rate
-            passed to :meth:`detect`.
-
-        Returns
-        -------
-        Self
-            The instance with ``features_`` (empty if a foot has no stride). A ``UserWarning`` is issued if the time
-            index has gaps (largest step > 1.5 sample periods): ``gait_velocity`` and ``cadence`` are derived from
-            sample counts and would be biased.
-
-        Raises
-        ------
-        ValueError
-            If :meth:`detect` has not been called or ``sampling_rate_hz`` is invalid.
-        """
-        if hasattr(self, "features_"):
-            del self.features_
-        if not hasattr(self, "stride_events_"):
-            raise ValueError("Call detect before calculating gait features")
-        sampling_rate = self.sampling_rate_hz_ if sampling_rate_hz is None else sampling_rate_hz
-        if not np.isfinite(sampling_rate) or sampling_rate <= 0:
-            raise ValueError("sampling_rate_hz must be finite and positive")
-        warn_if_index_gaps(self.data_.index, sampling_rate)
-        try:
-            self.features_ = self._spatio_temporal_features(sampling_rate)
-        except Exception:
-            if hasattr(self, "features_"):
-                del self.features_
-            raise
-        return self
+    def _calc_spatio_temporal_features(self) -> None:
+        """Calculate ``features_`` of the strides found by :meth:`detect` (empty if a foot has no stride)."""
+        warn_if_index_gaps(self.data_.index, self.sampling_rate_hz_)
+        self.features_ = self._spatio_temporal_features(self.sampling_rate_hz_)
 
     def _validate_and_store(self, data: pd.DataFrame, sampling_rate_hz: float) -> None:
         if not np.isfinite(sampling_rate_hz) or sampling_rate_hz <= 0:

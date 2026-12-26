@@ -62,7 +62,7 @@ class TUG(_AlgorithmWithResults):
     end_: float
     features_: pd.DataFrame
 
-    _action_methods = ("extract", "extract_tug_features")
+    _action_methods = ("extract",)
 
     def __init__(
         self,
@@ -108,7 +108,7 @@ class TUG(_AlgorithmWithResults):
         try:
             self._validate_and_store(data, sampling_rate_hz)
             self._extract_tug_times(self.movement_threshold, self.smoothing_window_samples)
-            self.extract_tug_features()
+            self._extract_tug_features()
         except Exception:
             self._clear_results()
             raise
@@ -164,44 +164,21 @@ class TUG(_AlgorithmWithResults):
         # cut data to valid region
         self.data_ = self.data_[self.start_ : self.end_]
 
-    @make_action_safe
-    def extract_tug_features(self) -> Self:
-        """Calculate the TUG features of the interval found by :meth:`extract` (called by it).
-
-        Returns
-        -------
-        Self
-            The instance with ``features_``. Calling it again recomputes ``features_`` from ``data_``.
-
-        Raises
-        ------
-        ValueError
-            If :meth:`extract` has not detected a TUG interval, no standing transition is found, or fewer than two
-            step peaks exist. ``features_`` is removed in that case.
-        """
-        if hasattr(self, "features_"):
-            del self.features_
-        if not hasattr(self, "start_"):
-            raise ValueError("Call extract with input data first")
-        try:
-            features = [
-                self._calc_tug_time(),
-                self._calc_time_to_stand_up(),
-                self._calc_first_step_length(),
-                self._calc_min_angle(body_part="Head"),
-                self._calc_mean_angle(body_part="Head"),
-                self._calc_min_angle(body_part="T8"),
-                self._calc_mean_angle(body_part="T8"),
-                self._calc_number_of_strides(),
-            ]
-        except Exception:
-            if hasattr(self, "features_"):
-                del self.features_
-            raise
+    def _extract_tug_features(self) -> None:
+        """Calculate ``features_`` of the TUG interval found by :meth:`_extract_tug_times`."""
+        features = [
+            self._calc_tug_time(),
+            self._calc_time_to_stand_up(),
+            self._calc_first_step_length(),
+            self._calc_min_angle(body_part="Head"),
+            self._calc_mean_angle(body_part="Head"),
+            self._calc_min_angle(body_part="T8"),
+            self._calc_mean_angle(body_part="T8"),
+            self._calc_number_of_strides(),
+        ]
         result = pd.DataFrame(pd.concat(features), columns=["data"])
         result.index.name = "features"
         self.features_ = result
-        return self
 
     def _calc_tug_time(self) -> pd.Series:
         return pd.Series(self.end_ - self.start_, ["tug_time"])

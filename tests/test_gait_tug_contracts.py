@@ -58,19 +58,30 @@ def test_gait_results_use_trailing_underscore_and_parameters_are_untouched():
     assert get_results(clone) == {}
 
 
-def test_gait_detect_and_calc_are_separate_actions():
+def test_gait_detect_only_finds_events_and_extract_adds_features():
     data = synthetic_motion(count=1000, fs=100)
     detected = StrideDetection().detect(data, sampling_rate_hz=100)
     assert not hasattr(detected, "features_")
-    with pytest.raises(ValueError, match="detect"):
-        StrideDetection().calc_spatio_temporal_features()
-    detected.calc_spatio_temporal_features()
-    direct = StrideDetection().extract(data, sampling_rate_hz=100)
-    pd.testing.assert_frame_equal(detected.features_, direct.features_)
-    assert detected.calc_spatio_temporal_features(sampling_rate_hz=100) is detected
-    with pytest.raises(ValueError, match="sampling_rate"):
-        detected.calc_spatio_temporal_features(sampling_rate_hz=-1)
-    assert not hasattr(detected, "features_")
+    extracted = StrideDetection().extract(data, sampling_rate_hz=100)
+    for side in ("left", "right"):
+        pd.testing.assert_frame_equal(detected.stride_events_[side], extracted.stride_events_[side])
+        pd.testing.assert_frame_equal(detected.walking_bouts_[side], extracted.walking_bouts_[side])
+    assert not extracted.features_.empty
+    # detect after extract starts a new run: the features of the earlier run are gone
+    extracted.detect(data, sampling_rate_hz=100)
+    assert not hasattr(extracted, "features_")
+
+
+@pytest.mark.parametrize(
+    ("make", "actions", "removed"),
+    [
+        (StrideDetection, ("detect", "extract"), "calc_spatio_temporal_features"),
+        (TUG, ("extract",), "extract_tug_features"),
+    ],
+)
+def test_only_documented_actions_are_public(make, actions, removed):
+    assert make._action_methods == actions
+    assert not hasattr(make, removed)
 
 
 def test_failed_gait_run_leaves_no_state_of_an_earlier_run():
@@ -162,8 +173,6 @@ def test_tug_results_and_parameters():
     assert algo.get_params() == params
     assert set(get_results(algo)) >= {"data_", "sampling_rate_hz_", "start_", "end_", "features_"}
     assert not any(hasattr(algo, name) for name in ("features", "start", "end", "data"))
-    with pytest.raises(ValueError, match="Call extract"):
-        TUG().extract_tug_features()
 
 
 def test_tug_missing_standing_transition_or_steps_fail_without_results():
@@ -178,15 +187,13 @@ def test_tug_missing_standing_transition_or_steps_fail_without_results():
         TUG(stride_threshold_m=5.0).extract(synthetic_motion(), sampling_rate_hz=60)
 
 
-def test_tug_extract_features_can_be_rerun_and_clears_on_failure():
+def test_tug_failed_rerun_leaves_no_results_of_the_earlier_run():
     algo = TUG().extract(synthetic_motion(), sampling_rate_hz=60)
-    first = algo.features_.copy()
-    algo.extract_tug_features()
-    pd.testing.assert_frame_equal(first, algo.features_)
-    algo.stride_threshold_m = 5.0  # not a supported use, only to provoke a failure inside the action
+    assert "features_" in get_results(algo)
+    algo.set_params(stride_threshold_m=5.0)
     with pytest.raises(ValueError, match="two step peaks"):
-        algo.extract_tug_features()
-    assert not hasattr(algo, "features_")
+        algo.extract(synthetic_motion(), sampling_rate_hz=60)
+    assert get_results(algo) == {}
 
 
 @pytest.mark.parametrize("make", [StrideDetection, TUG])
