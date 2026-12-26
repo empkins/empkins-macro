@@ -123,7 +123,7 @@ def test_expert_parity_multiple_features(expert_multi_data):
     expected = _direct(expert, "expert", data, EXPERT_CONFIG, sampling_rate=10)
     config = deepcopy(EXPERT_CONFIG)
     result = MotionFeatureExtractor(feature_dict=config, feature_type="expert")
-    result = result.extract(data, system="xsens", sampling_rate=10).features_
+    result = result.extract(data, system="xsens", sampling_rate_hz=10).features_
     _assert_identical(result, expected)
     assert config == EXPERT_CONFIG
     wrapper = extract_expert_features(data, deepcopy(EXPERT_CONFIG), "xsens", sampling_rate=10)
@@ -179,7 +179,7 @@ def test_sampling_rate_is_passed_through(expert_data):
     config = {"below_threshold": {"body_part": "a", "threshold": BELOW_THRESHOLD}}
     algo = MotionFeatureExtractor(feature_dict=config, feature_type="expert")
     with patch.object(expert, "below_threshold", spy):
-        algo.extract(expert_data, system="xsens", sampling_rate=10)
+        algo.extract(expert_data, system="xsens", sampling_rate_hz=10)
     assert seen["sampling_rate"] == 10
     assert "sampling_rate" not in config["below_threshold"]  # constructor parameter untouched
 
@@ -188,7 +188,7 @@ def test_sampling_rate_conflict_and_missing(expert_data):
     config = {"below_threshold": {"body_part": "a", "threshold": BELOW_THRESHOLD, "sampling_rate": 20}}
     algo = MotionFeatureExtractor(feature_dict=config, feature_type="expert")
     with pytest.raises(ValueError, match="Conflicting sampling rates"):
-        algo.extract(expert_data, system="xsens", sampling_rate=10)
+        algo.extract(expert_data, system="xsens", sampling_rate_hz=10)
     assert get_results(algo) == {}
     config = {"below_threshold": {"body_part": "a", "threshold": BELOW_THRESHOLD}}
     with pytest.raises(TypeError, match="sampling_rate"):
@@ -197,7 +197,7 @@ def test_sampling_rate_conflict_and_missing(expert_data):
 
 def test_sampling_rate_is_ignored_by_generic_features(motion):
     algo = MotionFeatureExtractor(feature_dict=GENERIC_CONFIG)
-    a = algo.extract(motion, system="xsens", sampling_rate=60).features_.copy()
+    a = algo.extract(motion, system="xsens", sampling_rate_hz=60).features_.copy()
     pd.testing.assert_frame_equal(a, algo.extract(motion, system="xsens").features_)
 
 
