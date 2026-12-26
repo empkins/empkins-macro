@@ -25,7 +25,6 @@ def _sanitize_multicolumn_input(
         for key, body_parts in body_part_dict.items():
             _assert_has_columns_any_level(data, [body_parts])
             param_dict_out[(key, channel)] = tuple(body_parts)
-        param_dict[channel] = body_part_dict
 
     param_dict_out = {key: (param_dict_out[key], key[1], slice(None)) for key in param_dict_out}
 
