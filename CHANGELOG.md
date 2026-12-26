@@ -43,6 +43,12 @@
   ("generic", MotionFeatureExtractor(...))])`. Parameters are accessible individually for parameter searches
   (`set_params(features__static_head__threshold=1e-4)`), the algorithms with their results are in `algorithms_`. Two
   entries that compute the same feature raise a `ValueError`.
+- `MotionFeatureSet.from_config` and `MotionFeatureSet.to_config`: define a feature set in a YAML file (or a mapping) and
+  write the settings of an existing one, including all defaults. YAML anchors and merges can be used for shared
+  parameters. Files are read according to YAML 1.2 (`5e-5` is a number, `yes`/`no`/`on`/`off` are strings); duplicate
+  keys, unknown types and unknown or missing parameters raise an error that names the feature and the file. See
+  "Configuration file" in the README. Results of existing features do not change.
+- New dependency: `pyyaml>=6.0`.
 - `generic.__all__` lists the public generic feature functions.
 
 ### Changed

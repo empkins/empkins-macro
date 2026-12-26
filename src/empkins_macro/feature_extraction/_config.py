@@ -13,6 +13,7 @@ import numpy as np
 import yaml
 from tpcp import Algorithm
 
+from empkins_macro.feature_extraction._generic_features import GenericFeatures
 from empkins_macro.feature_extraction.body_posture_expert import (
     AbsoluteMovement,
     BelowThreshold,
@@ -30,6 +31,7 @@ _ALGORITHMS: dict[str, type[Algorithm]] = {
         BelowThreshold,
         EuclideanDistance,
         Flexion,
+        GenericFeatures,
         RangeOfMotion,
         StaticPeriods,
     )
