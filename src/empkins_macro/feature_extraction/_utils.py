@@ -10,6 +10,34 @@ from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPT
 from empkins_macro.utils._types import str_t
 
 
+def _prepare_motion_data(data: pd.DataFrame, system: str) -> pd.DataFrame:
+    """Check the input of a motion feature algorithm and return a shallow copy with a time index in seconds.
+
+    The values are shared with ``data`` (bit-identical results, no memory-layout change). Only the index of the copy is
+    replaced, so the caller's data stay untouched. A :class:`~pandas.DatetimeIndex` is converted to seconds since the
+    first sample, every other index is kept.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is not a DataFrame.
+    ValueError
+        If ``system`` is unknown.
+
+    """
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError("data must be a pandas DataFrame")
+    if system not in get_args(MOTION_CAPTURE_SYSTEM):
+        raise ValueError(f"Unknown motion capture system: {system!r}. Supported: {get_args(MOTION_CAPTURE_SYSTEM)}")
+    work = data.copy(deep=False)
+    if isinstance(work.index, pd.DatetimeIndex):
+        if len(work):
+            work.index = pd.Index((work.index - work.index[0]).total_seconds(), name=work.index.name)
+        else:
+            work.index = pd.Index([], dtype=float, name=work.index.name)
+    return work
+
+
 def _sanitize_multicolumn_input(
     data: pd.DataFrame, data_format: str, param_dict: dict[str, str_t], system: str
 ) -> dict[tuple, tuple]:

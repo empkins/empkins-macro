@@ -3,16 +3,105 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 from biopsykit.signals.imu.static_moment_detection import find_static_moments
-from biopsykit.utils.array_handling import bool_array_to_start_end_array
 
-from empkins_macro.feature_extraction._utils import _extract_body_part
-from empkins_macro.feature_extraction.body_posture_expert._utils import (
-    _INDEX_LEVELS,
-    _INDEX_LEVELS_OUT,
-    compute_params_from_start_end_time_array,
-    start_end_array_indices_to_time,
+from empkins_macro.feature_extraction.body_posture_expert._base import (
+    _BaseMotionEventFeature,
+    _to_function_output,
+    _warn_ignored_arguments,
 )
 from empkins_macro.utils._types import str_t
+
+
+class StaticPeriods(_BaseMotionEventFeature):
+    """Periods in which one or several body parts do not move.
+
+    A window is static if the variance of the vector norm of the channel does not exceed ``threshold``. For several
+    body parts, only the samples that are static for all of them count.
+
+    Parameters
+    ----------
+    body_part : str or list of str
+        Body part, body-part group (e.g. ``"UpperExtremities"``), or list of body parts.
+    data_format : str
+        Data format to select from the data.
+    channel : str
+        Channel to evaluate, e.g. ``"vel"`` or ``"ang_vel"``.
+    window_sec : float
+        Window length in seconds.
+    overlap_fraction : float or None
+        Overlap of consecutive windows as a fraction in ``[0, 1)``; ``0.5`` is an overlap of 50 %. ``None`` moves the
+        window by one sample.
+    threshold : float
+        Largest variance of a static window, in the squared unit of the channel.
+
+    Other Parameters
+    ----------------
+    data
+        The motion data passed to :meth:`extract`.
+    system
+        The motion capture system passed to :meth:`extract`.
+    sampling_rate_hz
+        The sampling rate passed to :meth:`extract` (required).
+
+    Attributes
+    ----------
+    periods_ : :class:`~pandas.DataFrame`
+        One row per static period with ``start`` and ``end`` in seconds. The end is exclusive.
+    features_ : :class:`~pandas.DataFrame`
+        ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec`` of the periods. Without any period,
+        count and ratio are 0 and the durations NaN.
+
+    Examples
+    --------
+    >>> feature = StaticPeriods(body_part=["LeftHand", "RightHand"], data_format="mvnx_segment", threshold=5e-5)
+    >>> feature = feature.extract(data, system="xsens", sampling_rate_hz=60)  # doctest: +SKIP
+    >>> feature.periods_  # doctest: +SKIP
+
+    """
+
+    _feature_name = "static_periods"
+
+    window_sec: float
+    overlap_fraction: float | None
+    threshold: float
+
+    def __init__(
+        self,
+        *,
+        body_part: str | Sequence[str],
+        data_format: str = "calc",
+        channel: str = "vel",
+        window_sec: float = 1,
+        overlap_fraction: float | None = 0.5,
+        threshold: float = 0.0001,
+    ) -> None:
+        self.body_part = body_part
+        self.data_format = data_format
+        self.channel = channel
+        self.window_sec = window_sec
+        self.overlap_fraction = overlap_fraction
+        self.threshold = threshold
+
+    def _detect(self, data: pd.DataFrame, body_parts: Sequence[str], sampling_rate_hz: float) -> np.ndarray:
+        if self.window_sec <= 0:
+            raise ValueError(f"window_sec must be positive, got {self.window_sec}.")
+        if self.overlap_fraction is not None and not 0 <= self.overlap_fraction < 1:
+            raise ValueError(f"overlap_fraction must be in [0, 1), e.g. 0.5 for 50 %, got {self.overlap_fraction}.")
+        mask = np.ones(len(data), dtype=bool)
+        for part in body_parts:
+            # half-open regions [start, end)
+            regions = find_static_moments(
+                data.loc[:, pd.IndexSlice[self.data_format, [part], self.channel, :]],
+                window_sec=self.window_sec,
+                overlap_percent=self.overlap_fraction,  # BioPsyKit reads values <= 1 as a fraction
+                sampling_rate=sampling_rate_hz,
+                threshold=self.threshold,
+            )
+            part_mask = np.zeros(len(data), dtype=bool)
+            for start, end in regions[["start", "end"]].to_numpy(dtype=int):
+                part_mask[start:end] = True
+            mask &= part_mask
+        return mask
 
 
 def static_periods(
@@ -28,58 +117,49 @@ def static_periods(
     system: str | None = "xsens",
     **kwargs,
 ) -> pd.DataFrame:
+    """Compute the periods in which all body parts are static.
+
+    Thin wrapper around :class:`StaticPeriods`, which also gives access to the detected periods.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Motion capture data; its index contains the sample times in seconds.
+    body_part : str or list of str
+        Body part(s); periods are those in which all are static.
+    sampling_rate : float
+        Sampling rate of ``data`` in Hz.
+    data_format, channel, window_sec, threshold
+        See :class:`StaticPeriods`.
+    axis : str
+        Label of the index level ``axis``. The vector norm is used in any case.
+    overlap_percent : float
+        Window overlap. Values up to 1 are read as a fraction (``0.5`` = 50 %), larger values as percent.
+    system : str
+        Motion capture system.
+    **kwargs
+        ``suffix=True`` appends the window length, overlap, and threshold to the feature name. Other keyword arguments
+        are ignored with a ``UserWarning``.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``.
+
+    """
+    _warn_ignored_arguments("static_periods", kwargs, known=("suffix",))
     name = "static_periods"
     if kwargs.get("suffix", False):
         for val in [window_sec, overlap_percent, threshold]:
             name += f"_{np.format_float_positional(val)}"
-
-    body_part_name, body_part = _extract_body_part(system=system, body_parts=body_part)
-
-    static_periods_start_end = _static_periods_per_body_part(
-        data,
-        data_format,
-        body_part,
-        channel,
-        sampling_rate,
-        window_sec,
-        overlap_percent,
-        threshold,
-    )
-
-    out = compute_params_from_start_end_time_array(static_periods_start_end, data, sampling_rate)
-    out = {(body_part_name, name, channel, axis): out}
-    out = pd.concat(out, names=_INDEX_LEVELS)
-    out = out.reorder_levels(_INDEX_LEVELS_OUT)
-
-    return pd.DataFrame(out, columns=["data"])
-
-
-def _static_periods_per_body_part(
-    data: pd.DataFrame,
-    data_format: str,
-    body_part: Sequence[str],
-    channel: str,
-    sampling_rate: float,
-    window_sec: int,
-    overlap_percent: float,
-    threshold: float,
-) -> pd.DataFrame:
-    # find_static_moments (BioPsyKit >= 0.15) returns half-open regions [start, end); combine all body parts as a
-    # mask AND and convert the common regions to times.
-    mask = np.ones(len(data), dtype=bool)
-    for part in body_part:
-        data_slice = data.loc[:, pd.IndexSlice[data_format, [part], channel, :]]
-        sp_arr = find_static_moments(
-            data_slice,
-            window_sec=window_sec,
-            overlap_percent=overlap_percent,
-            sampling_rate=sampling_rate,
-            threshold=threshold,
-        )
-        part_mask = np.zeros(len(data), dtype=bool)
-        for start, end in sp_arr[["start", "end"]].to_numpy(dtype=int):
-            part_mask[start:end] = True
-        mask &= part_mask
-
-    bounds = bool_array_to_start_end_array(mask)
-    return start_end_array_indices_to_time(data, bounds, sampling_rate)
+    if overlap_percent is not None and overlap_percent > 1:
+        overlap_percent = overlap_percent / 100
+    feature = StaticPeriods(
+        body_part=body_part,
+        data_format=data_format,
+        channel=channel,
+        window_sec=window_sec,
+        overlap_fraction=overlap_percent,
+        threshold=threshold,
+    ).extract(data, system=system, sampling_rate_hz=sampling_rate)
+    return _to_function_output(feature.features_, type_name=name, axis=axis)

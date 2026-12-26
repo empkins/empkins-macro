@@ -1,9 +1,10 @@
-from collections.abc import Sequence
-
 import warnings
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
+
+from empkins_macro.feature_extraction._time_index import _caller_stacklevel
 
 _INDEX_LEVELS: Sequence[str] = ["body_part", "type", "channel", "axis", "metric"]
 _INDEX_LEVELS_OUT: Sequence[str] = ["body_part", "channel", "type", "metric", "axis"]
@@ -88,7 +89,7 @@ def _warn_if_index_mismatch(data: pd.DataFrame, sampling_rate: float) -> None:
             f"{1 / mean:.6g} Hz) does not match the given sampling_rate ({sampling_rate:g} Hz, i.e. {expected:.6g} s). "
             "Durations, counts and ratios are computed with the given sampling_rate.",
             UserWarning,
-            stacklevel=3,
+            stacklevel=_caller_stacklevel(),
         )
 
 

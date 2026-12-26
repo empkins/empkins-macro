@@ -8,7 +8,7 @@ covered; "nothing detected" is in ``test_nothing_detected.py``.
 
 import pytest
 
-from empkins_macro.feature_extraction.body_posture_expert._below_threshold import _below_threshold_per_body_part
+from empkins_macro.feature_extraction.body_posture_expert._below_threshold import BelowThreshold
 from empkins_macro.feature_extraction.body_posture_expert._euclidean_distance import euclidean_distance
 
 from ._threshold_cases import (
@@ -50,11 +50,10 @@ EUCLID_METRICS = [
 
 
 @pytest.mark.parametrize("case", list(BELOW_CASES))
-def test_below_threshold_per_body_part(case):
+def test_below_threshold(case):
     low = BELOW_CASES[case]
-    result = _below_threshold_per_body_part(
-        make_below_data(low), "calc", list(low), "vel", BELOW_THRESHOLD, SAMPLING_RATE
-    )
+    feature = BelowThreshold(body_part=list(low), data_format="calc", channel="vel", threshold=BELOW_THRESHOLD)
+    result = feature.extract(make_below_data(low), system="xsens", sampling_rate_hz=SAMPLING_RATE).periods_
     start, end = BELOW_EXPECTED[case]
     assert list(result["start"]) == pytest.approx(start)
     assert list(result["end"]) == pytest.approx(end)

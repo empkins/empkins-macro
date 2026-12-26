@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from inspect import signature
+from inspect import isfunction, signature
 from typing import Any, Literal, get_args
 
 import pandas as pd
@@ -11,6 +11,7 @@ from tpcp import Algorithm, make_action_safe
 from typing_extensions import Self
 
 from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, calculate_generic
+from empkins_macro.feature_extraction._utils import _prepare_motion_data
 
 FEATURE_TYPE = Literal["generic", "expert"]
 
@@ -99,26 +100,15 @@ class MotionFeatureExtractor(Algorithm):
         """
         if hasattr(self, "features_"):
             del self.features_
-        if not isinstance(data, pd.DataFrame):
-            raise TypeError("data must be a pandas DataFrame")
         if not isinstance(self.feature_dict, Mapping) or not self.feature_dict:
             raise ValueError("feature_dict must be a nonempty mapping")
         if self.feature_type not in get_args(FEATURE_TYPE):
             raise ValueError(f"feature_type must be one of {get_args(FEATURE_TYPE)}, got {self.feature_type!r}")
-        if system not in get_args(MOTION_CAPTURE_SYSTEM):
-            raise ValueError(f"Unknown motion capture system: {system!r}. Supported: {get_args(MOTION_CAPTURE_SYSTEM)}")
+        work = _prepare_motion_data(data, system)
 
         registry = self._registry()
         # Validated column selections are shared by all generic features of this run (same data, same parameters).
         selection_cache: dict[tuple, dict[tuple, tuple]] = {}
-        # Shallow copy: the values are shared (bit-identical results, no memory-layout change); only the index of the
-        # copy is replaced, so the caller's data stay untouched.
-        work = data.copy(deep=False)
-        if isinstance(work.index, pd.DatetimeIndex):
-            if len(work):
-                work.index = pd.Index((work.index - work.index[0]).total_seconds(), name=work.index.name)
-            else:
-                work.index = pd.Index([], dtype=float, name=work.index.name)
 
         outputs = []
         for name, params in deepcopy(self.feature_dict).items():
@@ -162,7 +152,8 @@ class MotionFeatureExtractor(Algorithm):
             return GENERIC_FEATURES
         from empkins_macro.feature_extraction import body_posture_expert as module
 
-        return {name: getattr(module, name) for name in module.__all__}
+        functions = {name: getattr(module, name) for name in module.__all__}
+        return {name: func for name, func in functions.items() if isfunction(func)}  # without the algorithm classes
 
     @staticmethod
     def _with_sampling_rate(
