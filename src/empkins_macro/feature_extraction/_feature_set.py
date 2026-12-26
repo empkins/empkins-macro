@@ -1,11 +1,16 @@
 """Combination of several motion features."""
 
+import os
+from collections.abc import Mapping
+from typing import Any
+
 import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 from tpcp import Algorithm, make_action_safe
 from typing_extensions import Self
 
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
+from empkins_macro.feature_extraction._config import dump_features, load_features
 
 _FEATURE_INDEX = ["feature_type", "body_part", "channel", "type", "metric", "axis"]
 
@@ -14,7 +19,8 @@ class MotionFeatureSet(_AlgorithmWithResults):
     """Extract several motion features from the same recording.
 
     Every entry has a name, so its parameters can be read and changed individually, e.g. with
-    ``set_params(features__static_hands__threshold=1e-4)``.
+    ``set_params(features__static_hands__threshold=1e-4)``. A feature set can be read from and written to a
+    configuration file, see :meth:`from_config` and :meth:`to_config`.
 
     Parameters
     ----------
@@ -70,6 +76,103 @@ class MotionFeatureSet(_AlgorithmWithResults):
 
     def __init__(self, features: list[tuple[str, Algorithm]]) -> None:
         self.features = features
+
+    @classmethod
+    def from_config(cls, source: str | os.PathLike | Mapping[str, Any]) -> Self:
+        """Create a feature set from a configuration.
+
+        A configuration has the following top-level keys:
+
+        - ``features`` (required): maps the unique name of every feature to an entry. ``type`` is the class name of the
+          algorithm, all other keys are its constructor parameters. The order is kept.
+        - ``parameters`` (optional): a place to define YAML anchors for values that are used several times. Its content
+          is ignored.
+
+        Files are read according to YAML 1.2: ``5e-5`` is a number, only ``true`` and ``false`` are booleans (``yes``,
+        ``no``, ``on``, ``off`` and dates are strings), and defining a key twice is an error. Parameters inserted with
+        ``<<`` can be overridden.
+
+        Parameters
+        ----------
+        source : str, path-like or mapping
+            Path to a YAML file or the already loaded content. A mapping is not modified and not shared with the
+            created algorithms. Prefer passing the path: other YAML loaders can read numbers like ``5e-5`` as strings.
+
+        Returns
+        -------
+        Self
+            The feature set.
+
+        Raises
+        ------
+        ValueError
+            If the configuration is not valid. The message names the feature and the file.
+
+        See Also
+        --------
+        to_config : Write the configuration of a feature set.
+
+        Examples
+        --------
+        Content of ``features.yaml``:
+
+        .. code-block:: yaml
+
+            parameters:
+              static: &static
+                type: StaticPeriods
+                data_format: mvnx_segment
+                body_parts: [Head, [LeftHand, RightHand]]
+            features:
+              static_vel:
+                <<: *static
+                channel: vel
+                threshold: 5e-5  # m^2/s^2
+              static_gyr:
+                <<: *static
+                channel: gyr
+                threshold: 5
+
+        >>> feature_set = MotionFeatureSet.from_config("features.yaml")  # doctest: +SKIP
+        >>> feature_set.extract(data, system="xsens", sampling_rate_hz=60).features_  # doctest: +SKIP
+
+        """
+        return cls(load_features(source))
+
+    def to_config(self, path: str | os.PathLike | None = None) -> dict[str, Any]:
+        """Describe the feature set as a configuration for :meth:`from_config`.
+
+        All parameters are written explicitly, including defaults. Results are not part of the configuration.
+
+        Parameters
+        ----------
+        path : str or path-like, optional
+            YAML file to write (UTF-8). An existing file is replaced. By default, no file is written.
+
+        Returns
+        -------
+        dict
+            The configuration, consisting of plain Python types only: numpy values are converted, tuples become lists.
+
+        Raises
+        ------
+        ValueError
+            If ``features`` is empty or contains a duplicate or invalid name, an algorithm that is not supported in
+            configurations (e.g. :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`), or a parameter
+            value without representation in YAML. In this case, no file is written.
+
+        See Also
+        --------
+        from_config : Create a feature set from a configuration.
+
+        Examples
+        --------
+        >>> config = feature_set.to_config("features.yaml")  # doctest: +SKIP
+        >>> MotionFeatureSet.from_config("features.yaml").to_config() == config  # doctest: +SKIP
+        True
+
+        """
+        return dump_features(self.features, path)
 
     @make_action_safe
     def extract(
