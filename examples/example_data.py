@@ -13,6 +13,7 @@ from scipy.spatial.transform import Rotation
 __all__ = ["get_cop_example", "get_gait_example", "get_motion_example", "get_tug_example"]
 
 _COLUMN_LEVELS = ["data_format", "body_part", "channel", "axis"]
+_SWING = 0.38  # part of the stride without contact to the floor
 
 
 def get_motion_example(duration_sec: float = 60, sampling_rate_hz: float = 60) -> pd.DataFrame:
@@ -70,7 +71,8 @@ def get_gait_example(duration_sec: float = 20, sampling_rate_hz: float = 60) -> 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        Segment data (position, velocity, orientation) and joint angles. The index is the time in seconds.
+        Segment data (position, velocity, orientation), joint angles, and foot contacts. The index is the time in
+        seconds.
 
     """
     rng = np.random.default_rng(2)
@@ -103,8 +105,8 @@ def get_tug_example(sampling_rate_hz: float = 60) -> pd.DataFrame:
     Returns
     -------
     :class:`~pandas.DataFrame`
-        Segment data (position, velocity, orientation). The index is the time in seconds. The movement starts after 2 s
-        and ends after 14 s.
+        Segment data (position, velocity, orientation) and foot contacts. The index is the time in seconds. The movement
+        starts after 2 s and ends after 14 s.
 
     """
     time = np.arange(int(16 * sampling_rate_hz)) / sampling_rate_hz
@@ -222,14 +224,26 @@ def _walking_segments(
         position, heading, pitch = _foot(time, path, landings, lateral, stride_time_sec)
         _add_position(data, part, time, position)
         _add_orientation(data, part, heading, pitch)
+        _add_foot_contact(data, part, time, landings, stride_time_sec)
     return data
+
+
+def _add_foot_contact(data: dict, part: str, time: np.ndarray, landings: np.ndarray, stride_time_sec: float) -> None:
+    """Add the contacts as in MVNX files: the foot lands on the heel, and the toe leaves the floor last."""
+    heel, toe = np.ones_like(time), np.ones_like(time)
+    for landing in landings:
+        phase = np.round((time - landing) / stride_time_sec, 9)
+        heel[(phase >= -0.55) & (phase < 0)] = 0
+        toe[(phase >= -_SWING) & (phase < 0.12)] = 0
+    for name, contact in (("heel", heel), ("toe", toe)):
+        data[("foot_contact", "FootContacts", part.removesuffix("Foot").lower(), name)] = contact
 
 
 def _foot(
     time: np.ndarray, path: np.ndarray, landings: np.ndarray, lateral: float, stride_time_sec: float
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return position, heading, and pitch of a foot that stands still between the swing phases before ``landings``."""
-    swing_sec = 0.38 * stride_time_sec
+    swing_sec = _SWING * stride_time_sec
     ahead = np.interp(landings + 0.25 * stride_time_sec, time, np.arange(len(time))).astype(int)
     targets = np.vstack([path[0], path[ahead]])
     offset = lateral * np.column_stack([-np.sin(targets[:, 2]), np.cos(targets[:, 2])])
