@@ -37,9 +37,7 @@ def test_static_periods(case):
         body_parts=[list(static_windows)],
         data_format="calc",
         channel="vel",
-        window_sec=KWARGS["window_sec"],
-        overlap_fraction=KWARGS["overlap_percent"],
-        threshold=KWARGS["threshold"],
+        **KWARGS,
     )
     result = feature.extract(make_data(static_windows), system="xsens", sampling_rate_hz=SAMPLING_RATE).periods_
     start, end = EXPECTED[case]

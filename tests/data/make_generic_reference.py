@@ -1,7 +1,9 @@
-"""Generate ``generic_reference.csv`` with the *public generic functions* of whatever checkout is importable.
+"""Generate ``generic_reference.csv`` with the former generic feature functions.
 
-The committed reference was generated with ``main`` (``174c9b2``), i.e. before the generic features were specified in a
-registry. Command (any checkout, run from this repository so the script path resolves)::
+This script only runs with the package sources of commit ``174c9b2``: the module ``feature_extraction.generic`` no longer
+exists in the current version. The committed reference is the evidence that ``GenericFeatures`` computes the same values,
+do not regenerate it with other sources. :func:`make_motion` is also used by the tests and does not need the old module.
+Command, run from the root of this repository::
 
     git worktree add --detach /tmp/ref_base 174c9b2
     PYTHONPATH=/tmp/ref_base/src python tests/data/make_generic_reference.py /tmp/ref_base/generic_reference.csv
@@ -14,8 +16,6 @@ import sys
 
 import numpy as np
 import pandas as pd
-
-from empkins_macro.feature_extraction import generic
 
 GENERIC_FEATURES = [
     "abs_energy",
@@ -58,6 +58,9 @@ def make_motion() -> pd.DataFrame:
 
 
 def build_reference() -> pd.DataFrame:
+    """Compute all features and configurations with the functions of commit ``174c9b2``."""
+    from empkins_macro.feature_extraction import generic
+
     motion = make_motion()
     frames = {}
     for name in GENERIC_FEATURES:

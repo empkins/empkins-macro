@@ -1,13 +1,11 @@
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, get_args
 
 import pandas as pd
 from biopsykit.utils._datatype_validation_helper import _assert_has_columns_any_level
 from empkins_io.sensors.motion_capture.body_parts import BODY_PART_GROUP, get_all_body_parts, get_body_parts_by_group
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
-
-from empkins_macro.utils._types import str_t
 
 
 def _prepare_motion_data(data: pd.DataFrame, system: str) -> pd.DataFrame:
@@ -38,10 +36,10 @@ def _prepare_motion_data(data: pd.DataFrame, system: str) -> pd.DataFrame:
     return work
 
 
-def _sanitize_multicolumn_input(
-    data: pd.DataFrame, data_format: str, param_dict: dict[str, str_t], system: str
-) -> dict[tuple, tuple]:
-    """Validate ``param_dict`` against ``data`` and resolve it to column selectors.
+def _groups_from_param_dict(
+    data: pd.DataFrame, data_format: str, param_dict: dict[str, Any], system: MOTION_CAPTURE_SYSTEM
+) -> dict[tuple[str, str], Sequence[str]]:
+    """Resolve ``param_dict`` of the gait features to the groups for :func:`_apply_func_per_group`.
 
     Parameters
     ----------
@@ -57,7 +55,7 @@ def _sanitize_multicolumn_input(
     Returns
     -------
     dict
-        Maps ``(group label, channel)`` to ``(body parts, channel, slice(None))`` in the order of ``param_dict``.
+        Maps ``(group label, channel)`` to the body parts of the group in the order of ``param_dict``.
 
     Raises
     ------
@@ -65,22 +63,62 @@ def _sanitize_multicolumn_input(
         (a ``ValueError``) If the data format, a channel or a body part is missing in ``data``.
 
     """
-    _assert_has_columns_any_level(data, [[data_format]])
-    _assert_has_columns_any_level(data, [list(param_dict)])
+    groups = {}
+    for channel, body_parts in param_dict.items():
+        for element in [body_parts] if isinstance(body_parts, str) else body_parts:
+            label, parts = _extract_body_part(system=system, body_parts=element)
+            groups[(label, channel)] = parts
+    _assert_groups_in_data(data, data_format, list(param_dict), groups.values())
+    return groups
 
-    param_dict_out = {}
-    for channel in param_dict:
-        body_parts = param_dict[channel]
-        if isinstance(body_parts, str):
-            body_parts = [body_parts]
-        body_part_dict = dict([_extract_body_part(system=system, body_parts=body_part) for body_part in body_parts])
-        for key, body_parts in body_part_dict.items():
-            _assert_has_columns_any_level(data, [body_parts])
-            param_dict_out[(key, channel)] = tuple(body_parts)
 
-    param_dict_out = {key: (param_dict_out[key], key[1], slice(None)) for key in param_dict_out}
+def _assert_groups_in_data(
+    data: pd.DataFrame, data_format: str, channels: Sequence[str], groups: Iterable[Sequence[str]]
+) -> None:
+    """Raise a ``ValidationError`` if the data format, a channel or a body part of a group is missing in ``data``."""
+    for names in ([data_format], channels, *groups):
+        _assert_has_columns_any_level(data, [names])
 
-    return param_dict_out
+
+def _assert_selection_in_data(
+    data: pd.DataFrame, data_format: str, channels: Sequence[str], body_parts: Iterable[str]
+) -> None:
+    """Raise a ``ValueError`` if ``data`` does not contain every channel of every body part in ``data_format``.
+
+    Otherwise, a group could silently be computed from the remaining body parts. The first three column levels are the
+    data format, the body part, and the channel.
+    """
+    for name, value in (("data_format", data_format), *(("channel", channel) for channel in channels)):
+        if not isinstance(value, str):
+            raise TypeError(f"{name} must be a single name, got {value!r}.")
+    if data.columns.nlevels < 3:
+        raise ValueError("data must have the column levels data_format, body_part, channel, axis.")
+    available = {tuple(column[:3]) for column in data.columns}
+    formats = {column[0] for column in available}
+    if data_format not in formats:
+        raise ValueError(f"The data do not contain the data format {data_format!r}, available are {_names(formats)}.")
+    available = {column[1:] for column in available if column[0] == data_format}
+    body_parts = list(dict.fromkeys(body_parts))
+    for description, selected, existing in (
+        ("body part(s)", body_parts, {part for part, _ in available}),
+        ("channel(s)", channels, {channel for _, channel in available}),
+    ):
+        missing = [name for name in selected if name not in existing]
+        if missing:
+            raise ValueError(
+                f"The data format {data_format!r} does not contain the {description} {missing}, available are "
+                f"{_names(existing)}."
+            )
+    missing = [(part, channel) for channel in channels for part in body_parts if (part, channel) not in available]
+    if missing:
+        raise ValueError(
+            f"The data format {data_format!r} does not contain the following combinations of body part and channel: "
+            f"{missing}."
+        )
+
+
+def _names(values: Iterable) -> list[str]:
+    return sorted(str(value) for value in values)
 
 
 def _sanitize_output(
@@ -88,7 +126,6 @@ def _sanitize_output(
     type_name: str,
     index_names: Sequence[str],
     new_index_order: Sequence[str] | None = None,
-    metric_name: str | None = None,
 ) -> pd.DataFrame:
     """Combine group results into a feature frame with the single value column ``data``.
 
@@ -97,13 +134,11 @@ def _sanitize_output(
     data_dict : dict
         Maps ``(group label, channel)`` to a :class:`~pandas.Series` indexed by axis.
     type_name : str
-        Value of the index level ``type``.
+        Value of the index levels ``type`` and ``metric``.
     index_names : sequence of str
         Names of the index levels, in the order of construction.
     new_index_order : sequence of str, optional
         Level order of the returned index. ``None`` keeps the construction order.
-    metric_name : str, optional
-        Value of the index level ``metric``. Defaults to ``type_name``.
 
     Returns
     -------
@@ -111,12 +146,9 @@ def _sanitize_output(
         Feature frame with the column ``data``.
 
     """
-    if metric_name is None:
-        metric_name = type_name
-
     data = pd.concat(data_dict)
     data = pd.concat({type_name: data})
-    data = pd.concat({metric_name: data})
+    data = pd.concat({type_name: data})
     data.index = data.index.set_names(index_names)
     if new_index_order:
         data = data.reorder_levels(new_index_order)
@@ -124,36 +156,14 @@ def _sanitize_output(
     return pd.DataFrame(data, columns=["data"])
 
 
-def _select_groups(
-    data: pd.DataFrame,
-    data_format: str,
-    param_dict: dict[str, Any],
-    system: MOTION_CAPTURE_SYSTEM,
-    selection_cache: dict[tuple, dict[tuple, tuple]] | None = None,
-) -> dict[tuple, tuple]:
-    """Return the result of :func:`_sanitize_multicolumn_input`, stored in and read from ``selection_cache`` if given.
-
-    The parameters and the use of the cache are described in :func:`_apply_func_per_group`.
-    """
-    if selection_cache is None:
-        return _sanitize_multicolumn_input(data, data_format, param_dict, system)
-    cache_key = (data_format, repr(param_dict), system)
-    if cache_key not in selection_cache:
-        selection_cache[cache_key] = _sanitize_multicolumn_input(data, data_format, param_dict, system)
-    return selection_cache[cache_key]
-
-
 def _apply_func_per_group(
     data: pd.DataFrame,
     data_format: str,
     func_name: Callable,
-    param_dict: dict[str, Any],
-    system: MOTION_CAPTURE_SYSTEM,
-    *,
-    selection_cache: dict[tuple, dict[tuple, tuple]] | None = None,
+    groups: Mapping[tuple[str, str], Sequence[str]],
     **kwargs,
 ) -> dict[tuple, pd.Series]:
-    """Apply ``func_name`` to every configured body-part group and average over the body parts of the group.
+    """Apply ``func_name`` to every body-part group and average over the body parts of the group.
 
     Parameters
     ----------
@@ -163,30 +173,24 @@ def _apply_func_per_group(
         Data format to select.
     func_name : callable
         Calculator that maps the data of one body part and channel to a :class:`~pandas.Series` indexed by axis.
-    param_dict : dict
-        Maps channels to body parts or body-part groups, see :func:`_sanitize_multicolumn_input`.
-    system : str
-        Motion capture system, used to resolve body-part groups.
-    selection_cache : dict, optional
-        If given, the validated column selection is stored in and read from this dictionary, so that several features
-        computed on the same ``data`` with the same ``data_format``, ``param_dict`` and ``system`` validate and resolve
-        the selection only once. Only share one cache between calls that use the same ``data``. Neither the order of
-        the groups nor the computed values depend on the cache.
+    groups : dict
+        Maps ``(group label, channel)`` to the body parts of the group, which must exist in ``data``.
     **kwargs
         Passed on to ``func_name``.
 
     Returns
     -------
     dict
-        Maps ``(group label, channel)`` to the :class:`~pandas.Series` of group-averaged values. Groups whose
-        computation raises a ``ValueError`` (e.g. empty slices) are reported on ``stderr`` and skipped.
+        Maps ``(group label, channel)`` to the :class:`~pandas.Series` of group-averaged values, in the order of
+        ``groups``. Groups whose computation raises a ``ValueError`` (e.g. empty slices) are reported on ``stderr`` and
+        skipped.
 
     """
-    col_idx_groups = _select_groups(data, data_format, param_dict, system, selection_cache)
     data = data.loc[:, data_format]
 
     return_dict = {}
-    for key, col_idxs in col_idx_groups.items():
+    for (label, channel), body_parts in groups.items():
+        col_idxs = (tuple(body_parts), channel, slice(None))
         data_slice = data.loc[:, col_idxs]
         try:
             res = data_slice.T.groupby(["body_part", "channel"]).apply(lambda df: func_name(df.T, **kwargs))
@@ -202,7 +206,7 @@ def _apply_func_per_group(
                 file=sys.stderr,
             )
             continue
-        return_dict[key] = res.mean(axis=1)
+        return_dict[(label, channel)] = res.mean(axis=1)
     return return_dict
 
 

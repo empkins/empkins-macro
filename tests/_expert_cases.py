@@ -1,4 +1,9 @@
-"""Synthetic motion data and configurations of the expert-feature regression tests (shared with the generator)."""
+"""Synthetic motion data and configurations of the expert-feature regression tests.
+
+The configurations are shared with ``data/make_expert_reference.py`` and therefore use the arguments of the feature
+functions of commit ``174c9b2`` (``body_part``, ``overlap_percent``, ...), which no longer exist. The tests translate them
+to the parameters of the algorithms.
+"""
 
 import numpy as np
 import pandas as pd
@@ -68,7 +73,7 @@ _VEL = {"data_format": "mvnx_segment", "channel": "vel"}
 _POS = {"data_format": "mvnx_segment", "channel": "pos"}
 _ANG = {"data_format": "mvnx_joint", "channel": "ang"}
 
-# case -> (data, feature function, keyword arguments)
+# case -> (data, former feature function, its keyword arguments)
 CASES = {
     "static_single": ("regular", "static_periods", {**_VEL, "body_part": "Head"}),
     "static_multi": (
@@ -110,5 +115,5 @@ EVENT_FEATURES = ("static_periods", "below_threshold", "euclidean_distance")
 
 
 def function_kwargs(feature: str, params: dict) -> dict:
-    """Arguments of the feature function: the configured ones plus the sampling rate of the event features."""
+    """Arguments of the former feature function: the configured ones plus the sampling rate of the event features."""
     return {**params, "sampling_rate": SAMPLING_RATE} if feature in EVENT_FEATURES else dict(params)

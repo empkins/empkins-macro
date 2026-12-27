@@ -1,6 +1,6 @@
-"""NaN and constant-signal handling of ``below_threshold`` and ``euclidean_distance`` (issue #3).
+"""NaN and constant-signal handling of ``BelowThreshold`` and ``EuclideanDistance`` (issue #3).
 
-Before, a single NaN made ``below_threshold`` report 0 % and ``euclidean_distance`` report a distance of 0 for 100 % of
+Before, a single NaN made the first report 0 % and the second a distance of 0 for 100 % of
 the recording. The expected values follow from the synthetic data: 100 samples at 10 Hz with one event ``[20, 50)``.
 """
 
@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from empkins_macro.feature_extraction.base_functions import euclidean_distance as distance
-from empkins_macro.feature_extraction.body_posture_expert import below_threshold, euclidean_distance
+from empkins_macro.feature_extraction.body_posture_expert import BelowThreshold, EuclideanDistance
 from empkins_macro.feature_extraction.body_posture_expert._utils import compute_params_from_start_end_time_array
 
 from ._threshold_cases import SAMPLING_RATE, make_below_data, make_euclid_data
@@ -27,11 +27,13 @@ PERIODS = {
 
 
 def _below(data: pd.DataFrame, parts: list[str]) -> pd.Series:
-    return below_threshold(data, parts, SAMPLING_RATE)["data"].astype(float)
+    feature = BelowThreshold(body_parts=[parts]).extract(data, system="xsens", sampling_rate_hz=SAMPLING_RATE)
+    return feature.features_["data"].astype(float)
 
 
 def _euclid(data: pd.DataFrame) -> pd.Series:
-    return euclidean_distance(data, ["a", "b"], SAMPLING_RATE)["data"].astype(float)
+    feature = EuclideanDistance(pairs=[["a", "b"]]).extract(data, system="xsens", sampling_rate_hz=SAMPLING_RATE)
+    return feature.features_["data"].astype(float)
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])

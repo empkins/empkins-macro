@@ -7,7 +7,7 @@ from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPT
 
 from empkins_macro.feature_extraction._body_parts import BodyParts, _as_list, _assert_unique, resolve_body_parts
 from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, _NothingComputedError, calculate_generic
-from empkins_macro.feature_extraction._utils import _select_groups
+from empkins_macro.feature_extraction._utils import _assert_selection_in_data
 from empkins_macro.feature_extraction.body_posture_expert._base import BaseMotionFeature
 
 __all__ = ["GenericFeatures"]
@@ -22,9 +22,7 @@ class GenericFeatures(BaseMotionFeature):
     Parameters
     ----------
     features : list of str
-        Names of the features, e.g. ``["mean_norm", "std_norm"]``. The names are those of the functions in
-        :mod:`empkins_macro.feature_extraction.generic`: ``..._norm`` is computed from the Euclidean norm over all
-        axes, the others for every axis.
+        Names of the features, e.g. ``["mean_norm", "std_norm"]``, see the table in the notes.
     data_format : str
         Data format (column level) to use, e.g. ``"mvnx_segment"``.
     channels : list of str
@@ -50,6 +48,42 @@ class GenericFeatures(BaseMotionFeature):
         ``metric``, ``axis`` and the value column ``data``. A combination of feature, channel, and element of
         ``body_parts`` that cannot be computed (e.g. ``entropy_norm`` without a complete sample) is reported on
         ``stderr`` and missing. :meth:`extract` raises a ``ValueError`` if nothing can be computed.
+
+    Notes
+    -----
+    The following features are available. Features ending in ``_norm`` or ``_norm_nan_safe`` are computed from the
+    Euclidean norm over all axes (index level ``axis``: ``"norm"``), all others for every axis. The label is the value
+    of the index levels ``type`` and ``metric``.
+
+    ================================ ============================== ================================================
+    Feature                          Label                          Description
+    ================================ ============================== ================================================
+    ``max_val``                      ``max_val``                    Maximum
+    ``max_val_norm``                 ``max_val``                    Maximum of the norm
+    ``abs_max``                      ``abs_max``                    Maximum of the absolute values
+    ``abs_max_norm``                 ``abs_max``                    Same value as ``max_val_norm``
+    ``std``                          ``std``                        Standard deviation
+    ``std_norm``                     ``std``                        Standard deviation of the norm
+    ``mean``                         ``mean``                       Mean
+    ``mean_norm``                    ``mean``                       Mean of the norm
+    ``mean_abs``                     ``abs_mean``                   Mean of the absolute values
+    ``cov``                          ``cov``                        Coefficient of variation (std divided by mean)
+    ``cov_norm``                     ``cov``                        Coefficient of variation of the norm
+    ``entropy``                      ``entropy``                    Entropy of the values scaled to 0...1
+    ``entropy_norm``                 ``entropy``                    Entropy of the norm scaled to 0...1
+    ``zero_crossings``               ``zero_crossing``              Number of zero crossings
+    ``mean_crossings_norm``          ``mean_crossing``              Number of times the norm crosses its mean
+    ``abs_energy``                   ``abs_energy``                 Sum of the squared values
+    ``abs_energy_norm``              ``abs_energy``                 Sum of the squared norm
+    ``fft_aggregated``               ``fft_aggregated_<aggregate>`` Shape of the spectrum, see below
+    ``fft_aggregated_norm``          ``fft_aggregated_<aggregate>`` Same for the norm
+    ``fft_aggregated_nan_safe``      ``fft_aggregated_<aggregate>`` Same for the longest section without missing data
+    ``fft_aggregated_norm_nan_safe`` ``fft_aggregated_<aggregate>`` Same for the norm of this section
+    ================================ ============================== ================================================
+
+    The FFT features give one row for each of the aggregates ``centroid``, ``variance``, ``skew`` and ``kurtosis`` of
+    the absolute Fourier spectrum. The variants with and without ``_nan_safe`` have the same labels and cannot be
+    combined in one instance.
 
     Examples
     --------
@@ -84,20 +118,14 @@ class GenericFeatures(BaseMotionFeature):
         if unknown:
             raise ValueError(f"Unknown generic feature(s) {unknown}. Available: {sorted(GENERIC_FEATURES)}")
         channels = _unique_names(self.channels, "channels", '["vel"]')
-        groups = resolve_body_parts(self.body_parts, system)
-
-        elements = [element if isinstance(element, str) else list(element) for element in self.body_parts]
-        param_dict = {channel: elements for channel in channels}
-        selection_cache: dict[tuple, dict[tuple, tuple]] = {}
-        _select_groups(data, self.data_format, param_dict, system, selection_cache)
-        self._assert_all_combinations(data, channels, [part for _, parts in groups for part in parts])
+        body_parts = resolve_body_parts(self.body_parts, system)
+        _assert_selection_in_data(data, self.data_format, channels, [part for _, parts in body_parts for part in parts])
+        groups = {(label, channel): parts for channel in channels for label, parts in body_parts}
 
         outputs: dict[str, pd.DataFrame] = {}
         for name in features:
             try:
-                output = calculate_generic(
-                    name, data, self.data_format, param_dict, system=system, selection_cache=selection_cache
-                )
+                output = calculate_generic(name, data, self.data_format, groups)
             except _NothingComputedError:  # the reasons are already reported on stderr
                 continue
             for other, other_output in outputs.items():
@@ -114,20 +142,6 @@ class GenericFeatures(BaseMotionFeature):
                 "(e.g. no samples or only missing values). The reasons are printed on stderr."
             )
         return pd.concat(list(outputs.values())).sort_index()
-
-    def _assert_all_combinations(self, data: pd.DataFrame, channels: list[str], body_parts: list[str]) -> None:
-        """Raise a ``ValueError`` if a body part does not have one of the channels.
-
-        Otherwise, the mean of a group would silently be computed from the remaining body parts.
-        """
-        columns = data.loc[:, self.data_format].columns
-        available = set(zip(columns.get_level_values("body_part"), columns.get_level_values("channel"), strict=True))
-        missing = [(part, channel) for channel in channels for part in body_parts if (part, channel) not in available]
-        if missing:
-            raise ValueError(
-                f"The data format {self.data_format!r} does not contain the following combinations of body part and "
-                f"channel: {list(dict.fromkeys(missing))}."
-            )
 
 
 def _unique_names(value: Sequence[str], parameter: str, example: str) -> list[str]:

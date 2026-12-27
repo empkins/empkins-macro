@@ -1,14 +1,14 @@
 """``fft_aggregated`` is computed per axis and returns exactly one aggregate per call.
 
-On main, ``np.nansum(data, axis=0) != 0`` raised for more than one axis, so ``extract_generic_features`` with
-``fft_aggregated`` on 3-axis data failed with "No objects to concatenate" and the features vanished silently.
+Before, ``np.nansum(data, axis=0) != 0`` raised for more than one axis, so ``fft_aggregated`` on 3-axis data failed with
+"No objects to concatenate" and the features vanished silently.
 """
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from empkins_macro.feature_extraction import extract_generic_features
+from empkins_macro.feature_extraction import GenericFeatures
 from empkins_macro.feature_extraction.base_functions import fft_aggregated, fft_aggregated_nan_safe
 
 AGGREGATES = ["centroid", "variance", "skew", "kurtosis"]
@@ -66,15 +66,15 @@ def _frame(values: np.ndarray, body_part: str = "Head", channel: str = "vel") ->
 
 
 def _extract(data: pd.DataFrame, features: list[str], channel: str = "vel", body_part: str = "Head") -> pd.DataFrame:
-    spec = {"data_format": "mvnx_segment", "param_dict": {channel: [body_part]}}
-    return extract_generic_features(data, {f: spec for f in features}, system="xsens")
+    generic = GenericFeatures(features, data_format="mvnx_segment", channels=[channel], body_parts=[body_part])
+    return generic.extract(data, system="xsens").features_
 
 
 # --- reproduction -----------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", ["fft_aggregated", "fft_aggregated_nan_safe"])
-def test_three_axes_via_extract_generic_features(name):
+def test_three_axes_with_generic_features(name):
     values = _signal()
     out = _extract(_frame(values), [name])
     metrics = out.index.get_level_values("metric")
@@ -93,10 +93,11 @@ def test_single_axis_and_combination_with_other_features():
     metrics = set(out.index.get_level_values("metric"))
     assert {"mean", "std"} | {f"fft_aggregated_{a}" for a in AGGREGATES} <= metrics
 
-    three_axes = _extract(_frame(values), ["mean", "fft_aggregated", "fft_aggregated_nan_safe", "std"])
-    metrics = set(three_axes.index.get_level_values("metric"))
-    assert {"mean", "std"} | {f"fft_aggregated_{a}" for a in AGGREGATES} <= metrics
-    assert three_axes.xs("fft_aggregated_centroid", level="metric")["data"].notna().all()
+    for name in ("fft_aggregated", "fft_aggregated_nan_safe"):
+        three_axes = _extract(_frame(values), ["mean", name, "std"])
+        metrics = set(three_axes.index.get_level_values("metric"))
+        assert {"mean", "std"} | {f"fft_aggregated_{a}" for a in AGGREGATES} <= metrics
+        assert three_axes.xs("fft_aggregated_centroid", level="metric")["data"].notna().all()
 
 
 # --- base function ----------------------------------------------------------------------------------------------
@@ -181,14 +182,13 @@ def test_nan_safe_without_complete_section_gives_nan():
     assert fft_aggregated_nan_safe(pd.DataFrame({"x": [np.nan] * 5}), "centroid").isna().all()
 
 
-# --- generic wrappers pass a single aggregate -------------------------------------------------------------------
+# --- GenericFeatures passes a single aggregate -------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", ["fft_aggregated", "fft_aggregated_nan_safe"])
-def test_generic_wrappers_pass_one_aggregate_per_call(name, monkeypatch):
+def test_generic_features_pass_one_aggregate_per_call(name, monkeypatch):
     from dataclasses import replace
 
-    from empkins_macro.feature_extraction import generic
     from empkins_macro.feature_extraction._registry import GENERIC_FEATURES
 
     seen = []
@@ -200,7 +200,7 @@ def test_generic_wrappers_pass_one_aggregate_per_call(name, monkeypatch):
 
     # the calculators are bound in the central registry, not looked up in ``base_functions`` at call time
     monkeypatch.setitem(GENERIC_FEATURES, name, replace(spec, calculator=spy))
-    getattr(generic, name)(_frame(_signal()), "mvnx_segment", {"vel": ["Head"]}, system="xsens")
+    _extract(_frame(_signal()), [name])
     assert seen == AGGREGATES
 
 

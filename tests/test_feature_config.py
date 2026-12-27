@@ -1,6 +1,7 @@
 """Configuration files of MotionFeatureSet: YAML dialect, validation, and round trip."""
 
 import copy
+import json
 import math
 import re
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 import yaml
 from tpcp import Algorithm
 
-from empkins_macro.feature_extraction import MotionFeatureExtractor, MotionFeatureSet, _config
+from empkins_macro.feature_extraction import GenericFeatures, MotionFeatureSet, _config
 from empkins_macro.feature_extraction import body_posture_expert as expert
 
 from ._expert_cases import SAMPLING_RATE, make_motion
@@ -412,7 +413,6 @@ features:
         ([], "at least one"),
         ([("a", Other()), ("a", Other())], "must be unique, got 'a' twice"),
         ([("a__b", Other())], "Invalid feature name 'a__b'"),
-        ([("a", MotionFeatureExtractor(feature_dict={}))], "Feature 'a': MotionFeatureExtractor is not supported"),
         ([("a", type("Other", (Other,), {})())], "Feature 'a': Other is not supported"),
         ([("a", Other({1, 2}))], "Feature 'a': The parameter 'value' contains a set"),
         ([("a", Other([Other()]))], "Feature 'a': The parameter 'value' contains a Other"),
@@ -427,8 +427,7 @@ def test_unsupported_feature_sets_are_not_written(tmp_path, dummies, features, m
     assert path.read_text() == "old"
 
 
-# --- real algorithms with their final parameter names -------------------------------------------------------------
-# These tests need `body_parts`/`pairs` in the expert algorithms and `GenericFeatures` in the registry.
+# --- real algorithms ----------------------------------------------------------------------------------------------
 
 XSENS = {"system": "xsens", "sampling_rate_hz": SAMPLING_RATE}
 HANDS = ["LeftHand", "RightHand"]
@@ -462,11 +461,7 @@ features:
 
 
 class TestRealAlgorithms:
-    """Need the final parameter names and ``GenericFeatures``."""
-
     def test_example(self, write):
-        from empkins_macro.feature_extraction import GenericFeatures
-
         expected = MotionFeatureSet(
             [
                 (
@@ -505,12 +500,6 @@ class TestRealAlgorithms:
         result = feature_set.extract(motion, **XSENS).features_
         pd.testing.assert_frame_equal(result, expected.extract(motion, **XSENS).features_)
 
-    def test_example_in_readme(self, write):
-        readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
-        section = readme.split("## Configuration file")[1].split("\n## ")[0]
-        example = re.search(r"```yaml\n(.*?)```", section, flags=re.DOTALL).group(1)
-        assert MotionFeatureSet.from_config(write(example)).features
-
     @pytest.mark.parametrize(
         ("name", "params"),
         [
@@ -540,3 +529,56 @@ class TestRealAlgorithms:
         config = {"features": {"a": {"type": "StaticPeriods", "body_part": "Head"}}}
         with pytest.raises(ValueError, match=r"Unknown parameter 'body_part' \(did you mean 'body_parts'\?\)"):
             MotionFeatureSet.from_config(config)
+
+
+# --- README -------------------------------------------------------------------------------------------------------
+
+
+def _readme_blocks(section: str, language: str) -> list[str]:
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    text = readme.split(f"\n## {section}\n")[1].split("\n## ")[0]
+    return re.findall(rf"```{language}\n(.*?)```", text, flags=re.DOTALL)
+
+
+@pytest.fixture
+def readme_data():
+    """The data that the examples in the README expect: ``vel`` and ``pos``, and a channel ``gyr``."""
+    motion = make_motion()
+    velocity = motion.loc[:, pd.IndexSlice[:, :, "vel", :]]
+    return pd.concat([motion, velocity.rename(columns={"vel": "gyr"}, level="channel")], axis=1)
+
+
+def test_readme_configuration_file(write, readme_data, monkeypatch):
+    (config,), (code,) = (_readme_blocks("Configuration file", language) for language in ("yaml", "python"))
+    monkeypatch.chdir(write(config).parent)
+    namespace = {"data": readme_data}
+    exec(code, namespace)  # noqa: S102
+    assert set(namespace["features"].index.unique("channel")) == {"vel", "gyr", "pos"}
+    assert _describe(MotionFeatureSet.from_config("used_features.yaml")) == _describe(namespace["feature_set"])
+
+
+def test_readme_python_examples(readme_data):
+    usage, search = _readme_blocks("Motion features in Python", "python")
+    namespace = {"data": readme_data}
+    exec(usage, namespace)  # noqa: S102
+    assert set(namespace["features"].index.unique("type")) == {"static_periods", "mean", "std"}
+    exec(search, namespace)  # noqa: S102
+    ratio = namespace["results"].xs(("static_periods", "ratio_percent"), level=("type", "metric"))["data"]
+    assert ratio.index.unique("threshold").tolist() == [1e-5, 1e-4, 1e-3]
+    assert ratio.groupby("threshold").sum().is_monotonic_increasing
+    assert namespace["feature_set"].get_params()["features__static__threshold"] == 1e-4
+
+
+def test_readme_migration_example(write, readme_data):
+    """The labels are those of the former functions, and every former entry has a counterpart."""
+    (config,) = _readme_blocks("Migration from feature dictionaries", "yaml")
+    former = [json.loads(block) for block in _readme_blocks("Migration from feature dictionaries", "json")]
+    result = MotionFeatureSet.from_config(write(config)).extract(readme_data, **XSENS).features_
+    assert set(result.index.unique("type")) == {"mean", *former[1]}
+    labels = set(result.index.droplevel(["feature_type", "metric", "axis"]))
+    assert labels == {
+        ("Head", "vel", "mean"),
+        ("LeftHand", "vel", "mean"),
+        ("LeftHand_RightHand", "vel", "static_periods"),
+        ("LeftHand_Head", "pos", "euclidean_distance"),
+    }

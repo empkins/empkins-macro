@@ -5,13 +5,7 @@ import pandas as pd
 from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 
 from empkins_macro.feature_extraction._body_parts import BodyParts, resolve_body_parts
-from empkins_macro.feature_extraction.body_posture_expert._base import (
-    _as_single_element,
-    _BaseMotionEventFeature,
-    _to_function_output,
-    _warn_ignored_arguments,
-)
-from empkins_macro.utils._types import str_t
+from empkins_macro.feature_extraction.body_posture_expert._base import _BaseMotionEventFeature, _check_number
 
 
 class BelowThreshold(_BaseMotionEventFeature):
@@ -88,6 +82,7 @@ class BelowThreshold(_BaseMotionEventFeature):
         parts: Sequence[str],
         sampling_rate_hz: float,  # noqa: ARG002
     ) -> tuple[np.ndarray | None, int]:
+        _check_number(self.threshold, "threshold")
         below = np.ones(len(data), dtype=bool)
         valid = np.ones(len(data), dtype=bool)
         defined = True
@@ -99,52 +94,3 @@ class BelowThreshold(_BaseMotionEventFeature):
             defined = defined and maximum > 0
             below &= norm < self.threshold * maximum
         return below if defined else None, int(valid.sum())
-
-
-def below_threshold(
-    data: pd.DataFrame,
-    body_part: str_t,
-    sampling_rate: float,
-    data_format: str | None = "calc",
-    channel: str | None = "vel",
-    axis: str | None = "norm",
-    threshold: float | None = 0.1,
-    system: MOTION_CAPTURE_SYSTEM | None = "xsens",
-    **kwargs,
-) -> pd.DataFrame:
-    """Compute the periods in which the velocity is below a fraction of its maximum.
-
-    Thin wrapper around :class:`BelowThreshold`, which also gives access to the detected periods.
-
-    Parameters
-    ----------
-    data : :class:`~pandas.DataFrame`
-        Motion capture data; its index contains the sample times in seconds.
-    body_part : str or list of str
-        Body part(s); periods are those in which all are below the threshold.
-    sampling_rate : float
-        Sampling rate of ``data`` in Hz (required, no default). It must match the index of ``data`` (sample spacing
-        ``1 / sampling_rate``); it defines the recording length and the event durations.
-    data_format, channel, threshold
-        See :class:`BelowThreshold`.
-    axis : str
-        Label of the index level ``axis``. The vector norm is used in any case.
-    system : str
-        Motion capture system.
-    **kwargs
-        ``suffix=True`` appends the threshold to the feature name. Other keyword arguments are ignored with a
-        ``UserWarning``.
-
-    Returns
-    -------
-    :class:`~pandas.DataFrame`
-        Features ``count_per_min``, ``ratio_percent`` and ``max/mean/std_duration_sec``.
-
-    """
-    _warn_ignored_arguments("below_threshold", kwargs, known=("suffix",))
-    name = f"below_threshold_{threshold}" if kwargs.get("suffix", False) else "below_threshold"
-    feature = BelowThreshold(
-        body_parts=_as_single_element(body_part), data_format=data_format, channel=channel, threshold=threshold
-    )
-    feature = feature.extract(data, system=system, sampling_rate_hz=sampling_rate)
-    return _to_function_output(feature.features_, type_name=name, axis=axis)

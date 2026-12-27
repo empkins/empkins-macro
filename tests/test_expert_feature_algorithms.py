@@ -12,12 +12,7 @@ from sklearn.model_selection import ParameterGrid
 from tpcp import get_results
 from tpcp.testing import TestAlgorithmMixin
 
-from empkins_macro.feature_extraction import (
-    MotionFeatureExtractor,
-    MotionFeatureSet,
-    extract_expert_features,
-)
-from empkins_macro.feature_extraction import body_posture_expert as expert
+from empkins_macro.feature_extraction import GenericFeatures, MotionFeatureSet
 from empkins_macro.feature_extraction.body_posture_expert import (
     AbsoluteMovement,
     BaseMotionFeature,
@@ -32,7 +27,6 @@ from ._expert_cases import (
     CASES,
     DATA,
     SAMPLING_RATE,
-    function_kwargs,
     make_datetime_motion,
     make_motion,
     make_nan_motion,
@@ -69,7 +63,7 @@ def reference():
 
 
 def _algorithm(feature: str, params: dict) -> BaseMotionFeature:
-    """Algorithm with the settings of a feature function; labels without effect on the values are dropped."""
+    """Algorithm with the settings of a former feature function; settings without effect on the values are dropped."""
     params = {k: v for k, v in params.items() if k not in ("suffix", "min_distance_cutoff")}
     # body_part of the functions is one body part or one group, i.e. one element of the parameter of the classes
     params["pairs" if feature == "euclidean_distance" else "body_parts"] = [params.pop("body_part")]
@@ -89,11 +83,14 @@ def _assert_close(actual: pd.DataFrame, expected: pd.DataFrame) -> None:
 # --- parity with the implementation before the features became algorithms ------------------------------------------
 
 
-@pytest.mark.parametrize("case", list(CASES))
-def test_function_matches_reference(case, reference):
-    data, feature, params = CASES[case]
-    result = getattr(expert, feature)(data=DATA[data](), system="xsens", **function_kwargs(feature, params))
-    _assert_close(result, reference.xs(case, level="case"))
+def _expected(reference: pd.DataFrame, case: str) -> pd.DataFrame:
+    """Reference of ``case`` in the current format: with ``feature_type``, without the former label options."""
+    _, feature, params = CASES[case]
+    expected = reference.xs(case, level="case").reset_index()
+    expected["type"] = feature  # suffix=True appended the parameters to the name
+    if feature != "flexion":
+        expected["axis"] = expected["axis"].replace(params.get("axis", "norm"), "norm")
+    return pd.concat({"expert": expected.set_index(LEVELS)}, names=["feature_type"])
 
 
 @pytest.mark.parametrize("case", list(CASES))
@@ -102,21 +99,16 @@ def test_algorithm_matches_reference(case, reference):
     motion = DATA[data]()
     original = motion.copy(deep=True)
     result = _algorithm(feature, params).extract(motion, **RUN).features_
-    assert set(result.index.get_level_values("feature_type")) == {"expert"}
-    assert set(result.index.get_level_values("type")) == {feature}
-    expected = reference.xs(case, level="case")
-    np.testing.assert_allclose(result["data"], expected["data"], rtol=1e-9, atol=1e-9)
-    assert list(result.index.get_level_values("metric")) == list(expected.index.get_level_values("metric"))
+    _assert_close(result, _expected(reference, case))
     pd.testing.assert_frame_equal(motion, original, check_exact=True)
 
 
-def test_feature_set_matches_extract_expert_features():
+def test_feature_set_matches_reference(reference):
     cases = ["static_multi", "below_single", "euclid", "flexion", "range_of_motion", "absolute_multi"]
-    motion = make_motion()
-    config = {CASES[c][1]: CASES[c][2] for c in cases}
-    expected = extract_expert_features(motion, config, "xsens", sampling_rate=SAMPLING_RATE)
-    feature_set = MotionFeatureSet([(c, _algorithm(*CASES[c][1:])) for c in cases])
-    pd.testing.assert_frame_equal(feature_set.extract(motion, **RUN).features_, expected, check_exact=True)
+    feature_set = MotionFeatureSet([(case, _algorithm(*CASES[case][1:])) for case in cases])
+    result = feature_set.extract(make_motion(), **RUN)
+    _assert_close(result.features_, pd.concat([_expected(reference, case) for case in cases]).sort_index())
+    assert {algorithm.sampling_rate_hz for algorithm in result.algorithms_.values()} == {SAMPLING_RATE}
 
 
 # --- tpcp contract ------------------------------------------------------------------------------------------------
@@ -286,7 +278,7 @@ def test_parameters_are_not_modified_and_can_be_changed(name):
         ([], ValueError, "must not be empty"),
         ([["Trunk", "Head"]], ValueError, "single body parts"),
         (["Head", "Head"], ValueError, "more than once"),
-        (["Unknown", "Head"], KeyError, "Unknown"),
+        (["Unknown", "Head"], ValueError, "available are"),
     ],
 )
 @pytest.mark.parametrize("name", [name for name in SEVERAL if name != "euclidean_distance"])
@@ -305,7 +297,7 @@ def test_invalid_body_parts_raise(name, elements, error, match):
         ([["Head"]], ValueError, "two body parts"),
         ([["Trunk", "Head"]], ValueError, "single body parts"),
         ([HANDS, HANDS], ValueError, "more than once"),
-        ([HANDS, ["Head", "Unknown"]], KeyError, "Unknown"),
+        ([HANDS, ["Head", "Unknown"]], ValueError, "available are"),
     ],
 )
 def test_invalid_pairs_raise(pairs, error, match):
@@ -450,20 +442,9 @@ def test_input_is_validated():
         feature.extract(make_motion().to_numpy(), system="xsens")
 
 
-# --- feature functions --------------------------------------------------------------------------------------------
-
-
-def test_misspelled_parameters_fail_in_the_algorithm_and_warn_in_the_function():
+def test_misspelled_parameters_fail():
     with pytest.raises(TypeError, match="distance_threshold"):
         EuclideanDistance(pairs=[HANDS], **POSITION, distance_threshold=0.4)
-    params = {"body_part": HANDS, **POSITION}
-    with pytest.warns(UserWarning, match="distance_threshold") as record:
-        expert.euclidean_distance(make_motion(), sampling_rate=SAMPLING_RATE, **params, distance_threshold=0.4)
-    assert record[0].filename == __file__
-    config = {"euclidean_distance": {**params, "distance_threshold": 0.4}}
-    with pytest.warns(UserWarning, match="distance_threshold") as record:
-        extract_expert_features(make_motion(), config, "xsens", sampling_rate=SAMPLING_RATE)
-    assert record[0].filename == __file__
 
 
 @pytest.mark.parametrize("name", ["static_periods", "below_threshold", "euclidean_distance"])
@@ -474,56 +455,31 @@ def test_sampling_rate_mismatch_warns_once_and_points_to_the_caller(name):
     assert [w.filename for w in record if "sample spacing" in str(w.message)] == [__file__]
 
 
-def test_functions_treat_body_part_as_one_group():
-    """A string, a list with one element, and a tuple are the same; a longer list is one group, ``None`` all parts."""
-    motion = _make_trunk_motion()
-    for body_part in ("Trunk", "Head"):
-        expected = StaticPeriods(body_parts=[body_part], **STATIC).extract(motion, **RUN).features_
-        for value in (body_part, [body_part], (body_part,)):
-            result = expert.static_periods(motion, value, SAMPLING_RATE, **STATIC)
-            pd.testing.assert_frame_equal(result, expected.droplevel("feature_type"), check_exact=True)
-    result = expert.static_periods(motion, HANDS, SAMPLING_RATE, **STATIC)
-    assert set(result.index.get_level_values("body_part")) == {"LeftHand_RightHand"}
-    head = motion.xs("Head", axis=1, level="body_part", drop_level=False)
+def test_group_with_one_body_part_equals_the_body_part():
+    motion = make_motion()
+    expected = StaticPeriods(body_parts=["Head"], **STATIC).extract(motion, **RUN).features_
+    for group in (["Head"], ("Head",)):
+        result = StaticPeriods(body_parts=[group], **STATIC).extract(motion, **RUN).features_
+        pd.testing.assert_frame_equal(result, expected, check_exact=True)
+
+
+def test_absolute_movement_of_the_total_body():
+    head = make_motion().xs("Head", axis=1, level="body_part", drop_level=False)
     parts = get_all_body_parts("xsens")
     total = pd.concat([head.rename(columns={"Head": part}, level="body_part") for part in parts], axis=1)
-    result = expert.absolute_movement(total, system="xsens")
-    assert set(result.index.get_level_values("body_part")) == {"TotalBody"}
-    single = expert.absolute_movement(total, system="xsens", body_part="Head")
-    assert result["data"].item() == pytest.approx(len(parts) * single["data"].item())
-
-
-def test_flexion_function_warns_if_body_parts_are_ignored():
-    params = {"data_format": "mvnx_joint", "channel": "ang", "axis": "y"}
-    with pytest.warns(UserWarning, match="first body part"):
-        result = expert.flexion(make_motion(), ["jL5S1", "jT1C7"], **params)
-    pd.testing.assert_frame_equal(result, expert.flexion(make_motion(), ["jL5S1"], **params))
-
-
-@pytest.mark.parametrize("feature", ["flexion", "range_of_motion"])
-def test_joint_functions_accept_a_plain_string(feature):
-    """Before, only the first letter was used (as selection in flexion, as label in range_of_motion)."""
-    params = {"data_format": "mvnx_joint", "channel": "ang"} | ({"axis": "y"} if feature == "flexion" else {})
-    function = getattr(expert, feature)
-    result = function(make_motion(), "jL5S1", **params)
-    assert set(result.index.get_level_values("body_part")) == {"jL5S1"}
-    pd.testing.assert_frame_equal(result, function(make_motion(), ["jL5S1"], **params))
-
-
-def test_algorithm_classes_are_no_feature_names():
-    extractor = MotionFeatureExtractor(feature_dict={"StaticPeriods": {}}, feature_type="expert")
-    with pytest.raises(ValueError, match="Unknown expert feature"):
-        extractor.extract(make_motion(), system="xsens")
+    result = AbsoluteMovement(body_parts=["TotalBody", "Head"]).extract(total, system="xsens").features_
+    values = result["data"].droplevel([level for level in result.index.names if level != "body_part"])
+    assert values["TotalBody"] == pytest.approx(len(parts) * values["Head"])
 
 
 # --- feature set --------------------------------------------------------------------------------------------------
 
 
 def _feature_set() -> MotionFeatureSet:
-    generic = {"mean": {"data_format": "mvnx_segment", "param_dict": {"vel": ["Head"]}}}
+    generic = GenericFeatures(["mean"], data_format="mvnx_segment", channels=["vel"], body_parts=["Head"])
     return MotionFeatureSet(
         [
-            ("generic", MotionFeatureExtractor(feature_dict=generic)),
+            ("generic", generic),
             ("static_hands", StaticPeriods(body_parts=[HANDS], **STATIC)),
             ("below_head", BelowThreshold(body_parts=["Head"], **STATIC)),
         ]
@@ -573,3 +529,92 @@ def test_failed_feature_set_leaves_no_results():
     with pytest.raises(ValueError, match="requires sampling_rate_hz"):
         feature_set.extract(make_motion(), system="xsens")
     assert get_results(feature_set) == {}
+
+
+def _make_perception_neuron_motion() -> pd.DataFrame:
+    """Global positions and velocities of the upper extremities, 5 s at 100 Hz with a rest phase."""
+    rng = np.random.default_rng(3)
+    time = np.arange(500) / 100
+    parts = get_body_parts_by_group("perception_neuron", "UpperExtremities")
+    scale = {"pos_global": np.ones(len(time)), "vel_global": np.where((time > 1) & (time < 3), 0, 1)}
+    data = {
+        ("global_pose", part, channel, axis): factor * rng.normal(size=len(time))
+        for part in parts
+        for channel, factor in scale.items()
+        for axis in "xyz"
+    }
+    return pd.DataFrame(data, index=pd.Index(time, name="t")).rename_axis(
+        columns=["data_format", "body_part", "channel", "axis"]
+    )
+
+
+def test_feature_set_passes_system_and_sampling_rate():
+    """Other values than xsens and 60 Hz, which most tests use."""
+    motion = _make_perception_neuron_motion()
+    parts = get_body_parts_by_group("perception_neuron", "UpperExtremities")
+    assert parts != get_body_parts_by_group("xsens", "UpperExtremities")
+    velocity = {"body_parts": ["UpperExtremities"], "data_format": "global_pose"}
+    feature_set = MotionFeatureSet(
+        [
+            ("static", StaticPeriods(**velocity, channel="vel_global")),
+            ("generic", GenericFeatures(["mean"], **velocity, channels=["vel_global"])),
+            ("movement", AbsoluteMovement(body_parts=["UpperExtremities"])),
+        ]
+    )
+    features = feature_set.extract(motion, system="perception_neuron", sampling_rate_hz=100).features_["data"]
+
+    static = features.xs("static_periods", level="type").droplevel(["feature_type", "body_part", "channel", "axis"])
+    assert static["count_per_min"] == pytest.approx(60 / 5)
+    assert 1 <= static["max_duration_sec"] <= 2
+    mean_x = np.mean([motion["global_pose"][part]["vel_global"]["x"].mean() for part in parts])
+    assert features["generic", "UpperExtremities", "vel_global", "mean", "mean", "x"] == pytest.approx(mean_x)
+    norms = [np.linalg.norm(motion["global_pose"][part]["pos_global"], axis=1) for part in parts]
+    movement = np.abs(np.diff(norms, axis=1)).sum() / len(motion)
+    assert features.xs("absolute_movement", level="type").item() == pytest.approx(movement)
+
+
+@pytest.mark.parametrize("group", [["Head", "RightHand"], ["RightHand", "Head"]])
+def test_below_threshold_is_undefined_if_any_body_part_does_not_move(group):
+    # the head does not move at all in these data
+    features = BelowThreshold(body_parts=[group], **STATIC).extract(make_undefined_motion(), **RUN).features_
+    assert features["data"].isna().all()
+
+
+def test_default_settings():
+    static = StaticPeriods(body_parts=["Head"]).get_params()
+    assert (static["window_sec"], static["overlap_fraction"], static["threshold"]) == (1, 0.5, 0.0001)
+    assert BelowThreshold(body_parts=["Head"]).threshold == 0.1
+    assert EuclideanDistance(pairs=[HANDS]).distance_thres == 20
+
+
+@pytest.mark.parametrize("body_parts", [["TotalBody"], [HANDS], ["RightHand"]])
+def test_absolute_movement_requires_the_position_of_all_body_parts(body_parts):
+    """Without the error, the group would silently be the movement of the remaining body parts."""
+    motion = make_motion().sort_index(axis=1).drop(columns=[("mvnx_segment", "RightHand", "pos")])
+    with pytest.raises(ValueError, match="does not contain"):
+        AbsoluteMovement(body_parts=body_parts).extract(motion, system="xsens")
+
+
+@pytest.mark.parametrize(
+    ("changes", "error", "match"),
+    [
+        ({"body_parts": ["Haed"]}, ValueError, r"body part\(s\) \['Haed'\], available are \['Head'"),
+        ({"channel": "vle"}, ValueError, r"channel\(s\) \['vle'\], available are \['pos', 'vel'\]"),
+        ({"data_format": "mvnx"}, ValueError, "data format 'mvnx', available are"),
+        ({"channel": ["vel"]}, TypeError, "channel must be a single name"),
+        ({"threshold": "5e-5"}, TypeError, r"threshold must be a number, got '5e-5' \(str\)"),
+        ({"threshold": np.nan}, ValueError, "threshold must not be NaN"),
+    ],
+)
+@pytest.mark.parametrize("feature", [StaticPeriods, BelowThreshold])
+def test_mistakes_in_a_feature_set_are_explained(feature, changes, error, match):
+    algorithm = feature(**{"body_parts": ["Head"], **STATIC, **changes})
+    feature_set = MotionFeatureSet([("head_vel", algorithm)])
+    with pytest.raises(error, match=rf"^Feature 'head_vel': .*{match}"):
+        feature_set.extract(make_motion(), **RUN)
+    assert get_results(feature_set) == {}
+
+
+def test_flexion_requires_an_existing_axis():
+    with pytest.raises(ValueError, match="does not have the axis 'norm'"):
+        Flexion(body_parts=["jL5S1"], **ANGLE).extract(make_motion(), **RUN)

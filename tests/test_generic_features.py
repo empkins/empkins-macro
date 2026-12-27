@@ -2,16 +2,17 @@
 
 import importlib.util
 from pathlib import Path
+from typing import get_args
 
 import numpy as np
 import pandas as pd
 import pytest
-from biopsykit.utils.exceptions import ValidationError
+from empkins_io.sensors.motion_capture.motion_capture_systems import MOTION_CAPTURE_SYSTEM
 from tpcp import get_results
 from tpcp.testing import TestAlgorithmMixin
 
-from empkins_macro.feature_extraction import GenericFeatures, MotionFeatureExtractor, MotionFeatureSet
-from empkins_macro.feature_extraction._registry import GENERIC_FEATURES
+from empkins_macro.feature_extraction import GenericFeatures, MotionFeatureSet
+from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, calculate_generic
 from empkins_macro.feature_extraction.body_posture_expert import StaticPeriods
 
 from ._expert_cases import make_datetime_motion, make_motion
@@ -67,18 +68,46 @@ def test_values_match_reference(feature, config, reference, reference_motion):
     pd.testing.assert_frame_equal(pd.concat(results).sort_index(), expected, rtol=1e-9, atol=1e-12, check_dtype=False)
 
 
-def test_format_and_order_are_those_of_the_motion_feature_extractor():
+def test_every_feature_is_part_of_the_reference_and_documented(reference):
+    assert sorted(reference.index.unique("configured_feature")) == sorted(GENERIC_FEATURES)
+    table = GenericFeatures.__doc__.split("Description\n")[1]
+    documented = {}
+    for line in table.splitlines():
+        if line.strip().startswith("``"):
+            name, label, description = line.split(maxsplit=2)
+            assert description
+            documented[name.strip("`")] = label.strip("`").removesuffix("_<aggregate>")
+    assert documented == {name: spec.label for name, spec in GENERIC_FEATURES.items()}
+
+
+def test_format_and_order():
     motion = make_motion()
     original = motion.copy(deep=True)
-    config = {"data_format": "mvnx_segment", "param_dict": dict.fromkeys(PARAMS["channels"], PARAMS["body_parts"])}
-    extractor = MotionFeatureExtractor(feature_dict={name: config for name in PARAMS["features"]})
     result = _generic().extract(motion, system="xsens").features_
-    pd.testing.assert_frame_equal(result, extractor.extract(motion, system="xsens").features_, check_exact=True)
+    single = [_generic(features=[name]).extract(motion, system="xsens").features_ for name in PARAMS["features"]]
+    pd.testing.assert_frame_equal(result, pd.concat(single).sort_index(), check_exact=True)
     assert result.index.names == LEVELS
     assert list(result.columns) == ["data"]
     assert set(result.index.unique("body_part")) == {"Pelvis", "Head", "LeftHand_RightHand"}
     assert len(result) == (1 + 1 + 4 * 3) * 2 * 3  # labels per feature, channels, body parts
     pd.testing.assert_frame_equal(motion, original, check_exact=True)
+
+
+def test_calculate_generic_keeps_the_order_of_the_groups():
+    parts = ["Pelvis", "Head"]
+    groups = {("Head", "vel"): ["Head"], ("Pelvis_Head", "vel"): parts, ("Pelvis", "pos"): ["Pelvis"]}
+    result = calculate_generic("mean", make_motion(), "mvnx_segment", groups)
+    assert result.index.names == LEVELS[1:]
+    assert result.index.droplevel(["type", "metric", "axis"]).unique().tolist() == list(groups)
+    values = result["data"].droplevel(["channel", "type", "metric"])
+    single = calculate_generic("mean", make_motion(), "mvnx_segment", {(part, "vel"): [part] for part in parts})
+    single = single["data"].droplevel(["channel", "type", "metric"])
+    np.testing.assert_allclose(values["Pelvis_Head"], (single["Pelvis"] + single["Head"]) / 2, rtol=1e-12)
+
+
+def test_calculate_generic_rejects_unknown_features():
+    with pytest.raises(ValueError, match="Unknown generic feature: 'nope'"):
+        calculate_generic("nope", make_motion(), "mvnx_segment", {("Head", "vel"): ["Head"]})
 
 
 def test_tuples_give_the_same_result_as_lists():
@@ -134,12 +163,25 @@ def test_clone_and_set_params():
     assert generic.get_params() == PARAMS
 
 
+def test_second_run_gives_the_same_result():
+    generic = _generic()
+    first = generic.extract(make_motion(), system="xsens").features_
+    pd.testing.assert_frame_equal(generic.extract(make_motion(), system="xsens").features_, first, check_exact=True)
+    assert generic.get_params() == PARAMS
+
+
 def test_failed_run_leaves_no_results_of_an_earlier_run():
     generic = _generic().extract(make_motion(), system="xsens")
     assert get_results(generic)
     with pytest.raises(ValueError, match="nope"):
         generic.set_params(features=["nope"]).extract(make_motion(), system="xsens")
     assert get_results(generic) == {}
+
+
+@pytest.mark.parametrize("system", get_args(MOTION_CAPTURE_SYSTEM))
+def test_all_motion_capture_systems_are_accepted(system):
+    generic = _generic(body_parts=["Head"]).extract(make_motion(), system=system)
+    assert not generic.features_.empty
 
 
 # --- errors -------------------------------------------------------------------------------------------------------
@@ -165,9 +207,16 @@ def test_unknown_feature_names_are_listed_with_the_available_ones():
         _generic(features=["average", "mean", "nope"]).extract(make_motion(), system="xsens")
 
 
+def test_input_is_validated():
+    with pytest.raises(ValueError, match="Unknown motion capture system"):
+        _generic().extract(make_motion(), system="nope")
+    with pytest.raises(TypeError, match="DataFrame"):
+        _generic().extract(make_motion().to_numpy(), system="xsens")
+
+
 @pytest.mark.parametrize("changes", [{"data_format": "nope"}, {"channels": ["nope"]}, {"body_parts": ["nope"]}])
 def test_selection_that_is_missing_in_the_data(changes):
-    with pytest.raises(ValidationError, match="nope"):
+    with pytest.raises(ValueError, match="'nope'.*available are"):
         _generic(**changes).extract(make_motion(), system="xsens")
 
 
@@ -180,7 +229,7 @@ def test_body_part_without_one_of_the_channels(body_parts):
 
 
 def test_channel_of_another_data_format():
-    with pytest.raises(ValueError, match=r"'mvnx_segment' does not contain .* \[\('Head', 'ang'\)\]"):
+    with pytest.raises(ValueError, match=r"'mvnx_segment' does not contain the channel\(s\) \['ang'\]"):
         _generic(channels=["ang"], body_parts=["Head"]).extract(make_motion(), system="xsens")
 
 

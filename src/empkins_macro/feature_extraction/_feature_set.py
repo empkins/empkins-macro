@@ -26,8 +26,8 @@ class MotionFeatureSet(_AlgorithmWithResults):
     ----------
     features : list of tuple
         Pairs of a unique name and an algorithm. Supported are the expert features of
-        :mod:`empkins_macro.feature_extraction.body_posture_expert` (e.g. ``StaticPeriods``),
-        :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`, and every other algorithm with the action
+        :mod:`empkins_macro.feature_extraction.body_posture_expert` (e.g. ``StaticPeriods``), the generic features
+        (:class:`~empkins_macro.feature_extraction.GenericFeatures`), and every other algorithm with the action
         ``extract(data, *, system, sampling_rate_hz)`` and a result ``features_`` in the same format.
 
     Other Parameters
@@ -50,9 +50,11 @@ class MotionFeatureSet(_AlgorithmWithResults):
 
     Examples
     --------
+    >>> from empkins_macro.feature_extraction import GenericFeatures
     >>> from empkins_macro.feature_extraction.body_posture_expert import StaticPeriods
     >>> static_head = StaticPeriods(body_parts=["Head"], data_format="mvnx_segment")
-    >>> feature_set = MotionFeatureSet([("static_head", static_head)])
+    >>> velocity = GenericFeatures(["mean_norm"], data_format="mvnx_segment", channels=["vel"], body_parts=["Head"])
+    >>> feature_set = MotionFeatureSet([("static_head", static_head), ("velocity", velocity)])
     >>> feature_set.extract(data, system="xsens", sampling_rate_hz=60).features_  # doctest: +SKIP
 
     Compare several thresholds:
@@ -159,8 +161,8 @@ class MotionFeatureSet(_AlgorithmWithResults):
         ------
         ValueError
             If ``features`` is empty or contains a duplicate or invalid name, an algorithm that is not supported in
-            configurations (e.g. :class:`~empkins_macro.feature_extraction.MotionFeatureExtractor`), or a parameter
-            value without representation in YAML. In this case, no file is written.
+            configurations (e.g. an own algorithm), or a parameter value without representation in YAML. In this case,
+            no file is written.
 
         See Also
         --------
@@ -199,7 +201,7 @@ class MotionFeatureSet(_AlgorithmWithResults):
         ------
         ValueError
             If ``features`` is empty, a name is used twice, two entries compute the same feature (same index), or one of
-            the algorithms raises it.
+            the algorithms raises it (the message starts with the name of the feature then).
 
         """
         self._clear_results()
@@ -214,7 +216,12 @@ class MotionFeatureSet(_AlgorithmWithResults):
 
         algorithms, outputs = {}, {}
         for name, template in self.features:
-            algorithm = template.clone().extract(data, system=system, sampling_rate_hz=sampling_rate_hz)
+            try:
+                algorithm = template.clone().extract(data, system=system, sampling_rate_hz=sampling_rate_hz)
+            except TypeError as e:
+                raise TypeError(f"Feature {name!r}: {e}") from e
+            except ValueError as e:
+                raise ValueError(f"Feature {name!r}: {e}") from e
             output = algorithm.features_
             if list(output.index.names) != _FEATURE_INDEX:
                 raise ValueError(f"features_ of {name!r} must have the index levels {_FEATURE_INDEX}.")
