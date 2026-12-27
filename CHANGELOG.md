@@ -276,6 +276,7 @@ later. Swing and stance were therefore always about 50 % of the stride. IC and T
 
 ### Documentation
 
+- Example notebooks in `examples` with synthetic data: motion features, temporal change, gait and TUG, postural sway.
 - Docstrings for all generic calculators, `extract_temporal_features`, `condition_difference` and the temporal-change
   functions. The docstring of `GenericFeatures` describes how every feature treats missing samples, those of
   `StrideDetection` and `TUG` list all parameters with units. No change of results.

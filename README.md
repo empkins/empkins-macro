@@ -154,6 +154,25 @@ spectral_features = PsdFeatureExtraction().apply(spectrum).output_
 the counterclockwise component with Welch's method (segments of 10 s, 0.05-10 Hz); its docstring describes the method,
 the definition of the directions and how to reproduce old results.
 
+## Example notebooks
+
+The notebooks in [`examples`](examples) show the most important features with plots, using synthetic data:
+
+- [Motion features](examples/Motion_Features_Example.ipynb): static periods, distances, statistical features, feature sets
+  and configuration files
+- [Temporal change](examples/Temporal_Change_Example.ipynb): how features change over the course of a recording
+- [Gait and TUG](examples/Gait_TUG_Example.ipynb): strides, gait parameters and the Timed-Up-and-Go test
+- [Postural sway](examples/Postural_Sway_Example.ipynb): path length, sliding windows and rotary spectral analysis
+
+To run them, install the notebook tools and register the kernel once:
+
+```bash
+uv sync --all-extras --group dev --group notebooks
+uv run --no-sync poe register_ipykernel
+```
+
+The plots use the font FAUSans Office, which must be installed on the system.
+
 ## Migration from feature dictionaries
 
 `extract_generic_features`, `extract_expert_features` and the feature functions were removed. Every parameter dictionary

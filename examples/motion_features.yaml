@@ -1,0 +1,18 @@
+features:
+  static:
+    type: StaticPeriods
+    data_format: mvnx_segment
+    channel: vel
+    body_parts: [Head, [LeftHand, RightHand]] # the head, and both hands as one group
+  hands:
+    type: EuclideanDistance
+    data_format: mvnx_segment
+    channel: pos
+    pairs: [[LeftHand, RightHand]]
+    distance_thres: 0.2 # m
+  velocity:
+    type: GenericFeatures
+    features: [mean_norm, std_norm, max_val_norm]
+    data_format: mvnx_segment
+    channels: [vel]
+    body_parts: [Head, T8, LeftHand, RightHand]
