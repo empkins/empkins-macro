@@ -81,12 +81,12 @@ Interpolate gaps first, or see the notes in the docstring of `GenericFeatures`.
 ## Changes over time
 
 To describe how features change during a recording, compute them for consecutive windows and pass them to
-`extract_temporal_features`:
+`TemporalChangeFeatures`:
 
 ```python
 import pandas as pd
 
-from empkins_macro.feature_extraction import GenericFeatures, extract_temporal_features
+from empkins_macro.feature_extraction import GenericFeatures, TemporalChangeFeatures
 
 velocity = GenericFeatures(["mean_norm"], data_format="mvnx_segment", channels=["vel"], body_parts=["Head"])
 windows = {
@@ -94,11 +94,12 @@ windows = {
     for number, start in enumerate([0, 2, 4, 6])  # seconds
 }
 features = pd.concat(windows, names=["window_count"])
-changes = extract_temporal_features(features, ["linefit_1d", "diff_head_tail"])
+changes = TemporalChangeFeatures(["linefit_1d", "diff_head_tail"]).extract(features).features_
 ```
 
-`linefit_a0` is the intercept and `linefit_a1` the slope per window. The functions in
-`empkins_macro.feature_extraction.temporal_change` describe all available features.
+`linefit_a0` is the intercept and `linefit_a1` the slope per window. The docstring of `TemporalChangeFeatures` describes
+all available features. If the index level with the windows has another name, set it with `window_level`. The function
+`extract_temporal_features(features, ["linefit_1d", "diff_head_tail"])` is a shortcut that drops NaN results.
 
 ## Gait and Timed-Up-and-Go (TUG)
 
