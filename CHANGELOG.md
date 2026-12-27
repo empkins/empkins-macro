@@ -11,6 +11,26 @@
   tests). `sampling_rate_hz` follows the semantics of `sampling_rate` in `extract_expert_features` (injected into
   features that have such a parameter, conflict with the parameter dict raises a `ValueError`, no default). `system` is
   validated against `typing.get_args(MOTION_CAPTURE_SYSTEM)`, so every system known to `empkins-io` (e.g. `mediapipe`) is accepted.
+- tpcp algorithms for the six expert features (`empkins_macro.feature_extraction.body_posture_expert`):
+  `StaticPeriods`, `BelowThreshold`, `EuclideanDistance`, `Flexion`, `RangeOfMotion` and `AbsoluteMovement`. All
+  settings are explicit constructor parameters. The action `extract(data, *, system, sampling_rate_hz=None)` stores the
+  features in `features_` (format of `MotionFeatureExtractor`).
+  - `body_parts` is always a list and every element gives its own result: a body part (`"Head"`), a named group
+    (`"Trunk"`), or an inner list as one group (`["LeftHand", "RightHand"]`, label `LeftHand_RightHand`). Example:
+    `StaticPeriods(body_parts=["Head", "Trunk", ["LeftHand", "RightHand"]])`. `AbsoluteMovement` uses `["TotalBody"]`
+    for all body parts.
+  - `EuclideanDistance` has the parameter `pairs` instead, e.g. `pairs=[["LeftHand", "RightHand"], ["LeftHand",
+    "Head"]]`.
+  - `Flexion` and `RangeOfMotion` only accept single joints; a group raises a `ValueError`.
+  - `StaticPeriods`, `BelowThreshold` and `EuclideanDistance` give access to the detected periods: `periods_` with
+    `start` and exclusive `end` in seconds and the index levels `body_part` and `period`. `EuclideanDistance` also
+    provides the distance per sample (`distance_`, one column per pair).
+  - `StaticPeriods` has the parameter `overlap_fraction` (`0.5` = 50 %) instead of `overlap_percent`.
+- `BaseMotionFeature`: base class for own motion features.
+- `MotionFeatureSet`: combines named motion features, e.g. `MotionFeatureSet([("static_head", StaticPeriods(...)),
+  ("generic", MotionFeatureExtractor(...))])`. Parameters are accessible individually for parameter searches
+  (`set_params(features__static_head__threshold=1e-4)`), the algorithms with their results are in `algorithms_`. Two
+  entries that compute the same feature raise a `ValueError`.
 - `generic.__all__` lists the public generic feature functions.
 
 ### Changed
@@ -26,6 +46,21 @@
   pinned by a reference generated before the change); `MotionFeatureExtractor` uses the same execution path. Within one
   extraction run the column selection of identical `data_format`/`param_dict` is validated and resolved only once; the
   order of the output rows is unchanged. The public generic functions now have complete type hints and NumPy docstrings.
+
+- The expert feature functions (`static_periods`, `below_threshold`, `euclidean_distance`, `flexion`,
+  `range_of_motion`, `absolute_movement`) are thin wrappers around the new algorithms. Names, signatures, `suffix` and
+  results are unchanged (identical values, pinned by a reference generated before the change), nothing has to be
+  recomputed. Differences:
+  - Unknown keyword arguments, e.g. typos, and additional body parts of `flexion` are still ignored, but now with a
+    `UserWarning`.
+  - `flexion` and `range_of_motion` accept a plain string as `body_part`. Before, only its first letter was used:
+    `flexion` raised a `KeyError`, `range_of_motion` returned the correct value with the wrong label (`"H"` instead of
+    `"Head"`).
+  - An unknown `system` raises a `ValueError` in all functions (before a `KeyError`, or it was ignored).
+  - Documented, not changed: `min_distance_cutoff` of `euclidean_distance` and `data_format` of `absolute_movement`
+    have no effect on the values.
+  - `body_part` still means one body part or one group. A group that contains a body part twice, contains a named group,
+    or is empty raises a `ValueError`.
 
 ### ⚠️ Gait and TUG: tpcp actions (breaking API)
 

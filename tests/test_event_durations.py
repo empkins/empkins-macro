@@ -8,11 +8,11 @@ import pandas as pd
 import pytest
 
 from empkins_macro.feature_extraction.body_posture_expert._below_threshold import (
-    _below_threshold_per_body_part,
+    BelowThreshold,
     below_threshold,
 )
 from empkins_macro.feature_extraction.body_posture_expert._euclidean_distance import euclidean_distance
-from empkins_macro.feature_extraction.body_posture_expert._static_periods import _static_periods_per_body_part
+from empkins_macro.feature_extraction.body_posture_expert._static_periods import StaticPeriods
 from empkins_macro.feature_extraction.body_posture_expert._utils import (
     compute_params_from_start_end_time_array,
     start_end_array_indices_to_time,
@@ -110,7 +110,8 @@ def test_sampling_rate_is_required():
 def test_below_threshold_features_are_sampling_rate_independent(fs):
     # a 2 s event in a 10 s recording, at every sampling rate
     data = _pose_data(fs, (int(3 * fs), int(5 * fs)))
-    start_end = _below_threshold_per_body_part(data, "calc", ["a"], "vel", BELOW_THRESHOLD, fs)
+    feature = BelowThreshold(body_parts=["a"], data_format="calc", channel="vel", threshold=BELOW_THRESHOLD)
+    start_end = feature.extract(data, system="xsens", sampling_rate_hz=fs).periods_
     params = compute_params_from_start_end_time_array(start_end, data, fs)
     assert params["ratio_percent"] == pytest.approx(20.0)
     assert params["count_per_min"] == pytest.approx(6.0)
@@ -169,7 +170,7 @@ def test_static_one_sample_event_and_multi_part_intersection(fs):
         return regions[data_slice.columns.get_level_values("body_part")[0]]
 
     with patch.object(module, "find_static_moments", side_effect=fake):
-        result = _static_periods_per_body_part(data, "calc", ["a", "b"], "vel", fs, 1, 0.5, 0.0001)
+        result = StaticPeriods(body_parts=[["a", "b"]]).extract(data, system="xsens", sampling_rate_hz=fs).periods_
     np.testing.assert_allclose(result["start"], [5 / fs, 10 / fs])
     np.testing.assert_allclose(result["end"], [8 / fs, 11 / fs])  # 3 samples and exactly 1 sample
 
@@ -180,7 +181,9 @@ def test_static_periods_does_not_modify_find_static_moments_result():
     regions = pd.DataFrame({"start": [20], "end": [40]})
     original = regions.copy()
     with patch.object(module, "find_static_moments", return_value=regions):
-        _static_periods_per_body_part(data, "calc", ["a"], "vel", 10.0, KWARGS["window_sec"], 0.5, 0.0001)
+        StaticPeriods(body_parts=["a"], window_sec=KWARGS["window_sec"]).extract(
+            data, system="xsens", sampling_rate_hz=10.0
+        )
     pd.testing.assert_frame_equal(regions, original)
 
 
