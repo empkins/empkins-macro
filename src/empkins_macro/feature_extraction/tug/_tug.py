@@ -5,17 +5,12 @@ import numbers
 import numpy as np
 import pandas as pd
 
-try:
-    from gaitmap.utils.rotations import find_unsigned_3d_angle
-except ImportError as e:
-    raise ImportError("gaitmap is not installed. Please install gaitmap manually!") from e
 from scipy.ndimage import find_objects, label
 from scipy.signal import find_peaks
-from scipy.spatial.transform import Rotation
 from tpcp import make_action_safe
 from typing_extensions import Self
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
-from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw
+from empkins_macro.feature_extraction._orientation import QuaternionOrder, x_axis_elevation_deg
 from empkins_macro.feature_extraction._time_index import warn_if_rate_mismatch
 
 
@@ -36,8 +31,7 @@ class TUG(_AlgorithmWithResults):
         Minimum distance between both feet (meters) for a step peak.
     quaternion_order : {"xyzw", "wxyz"}
         Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3`` of the
-        MVNX reader). Which order is correct for these columns is not verified yet, see
-        `issue #5 <https://github.com/empkins/empkins-macro/issues/5>`_.
+        MVNX reader). MVNX files store the scalar first (``"wxyz"``).
 
     Attributes
     ----------
@@ -68,7 +62,8 @@ class TUG(_AlgorithmWithResults):
     ================================== ==== ======================================================================
 
     The angles are measured between the ``x`` axis of the segment and the horizontal plane and are positive if the axis
-    points downwards. The units require positions in meters, as in Xsens data.
+    points upwards: they are negative if the person leans forward or looks down, and the minimum is the strongest
+    forward inclination. The units require positions in meters, as in Xsens data.
     """
 
     movement_threshold: float
@@ -90,7 +85,7 @@ class TUG(_AlgorithmWithResults):
         movement_threshold: float = 0.05,
         smoothing_window_samples: int = 20,
         stride_threshold_m: float = 0.4,
-        quaternion_order: QuaternionOrder = "xyzw",
+        quaternion_order: QuaternionOrder = "wxyz",
     ) -> None:
         self.movement_threshold = movement_threshold
         self.smoothing_window_samples = smoothing_window_samples
@@ -205,8 +200,8 @@ class TUG(_AlgorithmWithResults):
         return pd.Series(self.end_ - self.start_, ["tug_time"])
 
     def _calc_time_to_stand_up(self) -> pd.Series:
-        left_fa = _get_floor_angle(self.data_["mvnx_segment"]["LeftUpperLeg"]["ori"], self.quaternion_order)
-        right_fa = _get_floor_angle(self.data_["mvnx_segment"]["RightUpperLeg"]["ori"], self.quaternion_order)
+        left_fa = x_axis_elevation_deg(self.data_["mvnx_segment"]["LeftUpperLeg"]["ori"], self.quaternion_order)
+        right_fa = x_axis_elevation_deg(self.data_["mvnx_segment"]["RightUpperLeg"]["ori"], self.quaternion_order)
 
         if not len(zero_crossings(left_fa)) or not len(zero_crossings(right_fa)):
             raise ValueError("Standing transition requires a floor-angle crossing for both legs")
@@ -237,31 +232,17 @@ class TUG(_AlgorithmWithResults):
         return pd.Series(max(left_len, right_len), ["first_step_length"])
 
     def _calc_mean_angle(self, body_part: str) -> pd.Series:
-        angle = _get_floor_angle(
-            data=self.data_["mvnx_segment"][body_part]["ori"], quaternion_order=self.quaternion_order
-        )
+        angle = x_axis_elevation_deg(self.data_["mvnx_segment"][body_part]["ori"], self.quaternion_order)
 
         return pd.Series(angle.mean(), [f"{body_part}_mean_angle"])
 
     def _calc_min_angle(self, body_part: str) -> pd.Series:
-        angle = _get_floor_angle(
-            data=self.data_["mvnx_segment"][body_part]["ori"], quaternion_order=self.quaternion_order
-        )
+        angle = x_axis_elevation_deg(self.data_["mvnx_segment"][body_part]["ori"], self.quaternion_order)
 
         return pd.Series(angle.min(), [f"{body_part}_min_angle"])
 
     def _calc_number_of_strides(self) -> pd.Series:
         return pd.Series(len(get_strides(self.data_, self.stride_threshold_m)), ["num_strides"])
-
-
-def _get_floor_angle(data: pd.DataFrame, quaternion_order: QuaternionOrder = "xyzw") -> pd.Series:
-    forward = pd.DataFrame(
-        Rotation.from_quat(as_xyzw(data, quaternion_order)).apply([1, 0, 0]),
-        columns=list("xyz"),
-        index=data.index,
-    )
-    floor_angle = np.rad2deg(find_unsigned_3d_angle(forward.to_numpy(), np.array([0, 0, 1]))) - 90
-    return pd.Series(floor_angle, index=forward.index)
 
 
 def zero_crossings(df: pd.Series) -> np.ndarray:
