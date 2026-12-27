@@ -75,8 +75,8 @@ for threshold in [1e-5, 1e-4, 1e-3]:
 results = pd.concat(results, names=["threshold"])
 ```
 
-Missing samples (NaN) are treated differently by the generic features, some of them become NaN, others are too large.
-Interpolate gaps first, or see the notes in the docstring of `GenericFeatures`.
+Missing samples (NaN) are treated differently by the generic features: some of them become NaN, others are computed from
+the remaining samples. Interpolate gaps first, or see the notes in the docstring of `GenericFeatures`.
 
 ## Changes over time
 

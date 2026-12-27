@@ -325,8 +325,8 @@ def entropy_norm(data: pd.DataFrame) -> pd.Series:
 def zero_crossings(data: pd.DataFrame) -> pd.Series:
     """Count how often every axis changes between positive and not positive values.
 
-    A NaN sample counts as not positive, so a gap within a positive section adds two crossings. Interpolate missing
-    samples first.
+    NaN samples are skipped, so a gap counts as one crossing if the signs before and after it are different. Further
+    crossings within the gap are not known and not counted.
 
     Parameters
     ----------
@@ -336,18 +336,20 @@ def zero_crossings(data: pd.DataFrame) -> pd.Series:
     Returns
     -------
     :class:`~pandas.Series`
-        One value per axis.
+        One value per axis. NaN if the axis has no valid sample.
 
     """
-    out = np.apply_along_axis(number_crossing_m, axis=0, arr=data, m=0)
+    values = data.to_numpy(dtype=float)
+    valid = [axis[~np.isnan(axis)] for axis in values.T]
+    out = [number_crossing_m(axis, 0) if len(axis) else np.nan for axis in valid]
     return pd.Series(out, index=data.columns.get_level_values(level=-1))
 
 
 def mean_crossings_norm(data: pd.DataFrame) -> pd.Series:
     """Count how often the Euclidean norm over all axes crosses its mean.
 
-    A sample with NaN in any axis counts as not above the mean, so a gap within a section above the mean adds two
-    crossings. Interpolate missing samples first.
+    Samples with NaN in any axis are skipped, also for the mean, so a gap counts as one crossing if the norm is on
+    different sides of the mean before and after it. Further crossings within the gap are not known and not counted.
 
     Parameters
     ----------
@@ -357,11 +359,12 @@ def mean_crossings_norm(data: pd.DataFrame) -> pd.Series:
     Returns
     -------
     :class:`~pandas.Series`
-        A single value indexed by ``"norm"``.
+        A single value indexed by ``"norm"``. NaN if there is no valid sample.
 
     """
     norm = np.linalg.norm(data, axis=1)
-    out = number_crossing_m(norm, np.nanmean(norm, axis=0).squeeze())
+    norm = norm[~np.isnan(norm)]
+    out = number_crossing_m(norm, np.mean(norm)) if len(norm) else np.nan
     return pd.Series([out], index=pd.Index(["norm"]))
 
 

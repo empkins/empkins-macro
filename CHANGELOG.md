@@ -17,6 +17,7 @@ must be recomputed as well.
 | COP path length in sliding windows | all; by far the largest change with `prepro_algo` | the filter had no effect; step before each window |
 | PSD features of COP data | PSD with NaN or only zeros | placeholder values of 0 |
 | `fft_aggregated`, `fft_aggregated_nan_safe` | several axes: crashed before, so there are no old values. One axis: only signals with infinite values or a sum of exactly 0 | aggregate per axis |
+| `zero_crossings`, `mean_crossings_norm` | missing samples (NaN) | a gap added up to two crossings |
 | `fft_aggregated_norm_nan_safe` | only signals with infinite values | selection of the section |
 
 Not affected by corrections: all other generic features, `flexion`, `range_of_motion`, `absolute_movement`, COP
@@ -309,6 +310,28 @@ and the `*_norm` variants (see below).
   with one exception: a signal whose samples sum to exactly 0 used to give NaN and now gives its value (e.g.
   `[1, -1] * 32` -> centroid `32.0`; a sine with an integer number of periods sums to ~1e-15, not exactly 0, and was
   already computed).
+
+### ⚠️ Result correction: missing samples in `zero_crossings` and `mean_crossings_norm`
+
+**Both features must be recomputed for recordings with missing samples (NaN).** Without missing samples the results are
+unchanged.
+
+- **Before:** a missing sample counted as "not above the threshold" (0 or the mean of the norm). A gap within a section
+  above the threshold therefore added two crossings, and a gap at the start or end of the recording next to such a
+  section added one.
+- **Now:** missing samples are skipped. A gap counts as one crossing if the values before and after it are on different
+  sides of the threshold, as before. For the norm, a sample is missing if any axis is NaN.
+- Without any valid sample the result is NaN (before: 0). In a group, such a body part no longer lowers the average.
+
+Example (`2 + sin(2 * pi * 0.5 * t + 0.1)` on all axes, 10 s at 60 Hz; before / after):
+
+| Missing samples | `zero_crossings` (per axis) | `mean_crossings_norm` |
+| --- | --- | --- |
+| none | 0 → 0 | 10 → 10 |
+| the first sample | 1 → 0 | 11 → 10 |
+| 4 samples (3 gaps) | 6 → 0 | 14 → 10 |
+| 5 % of the samples (random) | 54 → 0 | 40 → 10 |
+| all | 0 → NaN | 0 → NaN |
 
 ### ⚠️ Result correction: polynomial coefficient labels and `diff_head_tail` (temporal change features)
 
