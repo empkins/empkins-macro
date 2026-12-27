@@ -88,7 +88,7 @@ def test_rotary_density_obeys_parseval_and_direction():
     rate, count, frequency = 100.0, 1000, 1.0
     t = np.arange(count) / rate
     data = pd.DataFrame({"x": np.cos(2 * np.pi * frequency * t), "y": np.sin(2 * np.pi * frequency * t)})
-    algo = RotarySpectralAnalysis(lowpass_cutoff_hz=None, bandpass_cutoff_hz=None, normalization="density")
+    algo = RotarySpectralAnalysis(bandpass_cutoff_hz=None, segment_length_sec=None)
     out = algo.apply(data, sampling_rate_hz=rate).output_
     assert out.sum().sum() * (rate / count) == pytest.approx(1.0)
     assert out.PSD_CCW.idxmax() == frequency
@@ -120,7 +120,7 @@ def test_filter_preserves_frame_and_parameters():
 )
 def test_all_algorithms_share_one_interface(algo):
     """``apply`` is the only action, takes ``sampling_rate_hz`` by keyword and stores the result in ``output_``."""
-    t = np.arange(300) / 60
+    t = np.arange(900) / 60
     data = pd.DataFrame({"x": np.sin(2 * np.pi * t), "y": np.cos(2 * np.pi * t)}, index=pd.Index(t, name="time"))
     if isinstance(algo, CopBackwardsLeaning):
         data = data[["y"]]

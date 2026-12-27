@@ -25,7 +25,9 @@ _FEATURES = (
 class PsdFeatureExtraction(BaseAlgorithm):
     """Scalar features of one or more power spectral densities.
 
-    The PSD is a frame with the frequency in Hz as (uniform, increasing) index and one column per channel.
+    The PSD is a frame with the frequency in Hz as (uniform, increasing) index and one column per channel. For the
+    features except ``total_power`` and ``mode_frequency``, the PSD is treated as the distribution of the power over the
+    frequency.
 
     Attributes
     ----------
@@ -42,8 +44,9 @@ class PsdFeatureExtraction(BaseAlgorithm):
     - ``f25``, ``f75`` (Hz): 25 % and 75 % of the power are below this frequency.
     - ``mode_frequency`` (Hz): frequency with the largest PSD value.
     - ``bandwidth_95`` (Hz): distance between the frequencies below which 2.5 % and 97.5 % of the power lie.
-    - ``spectral_skewness``: ``m3 / m2**1.5`` with the raw (not central) spectral moments ``m2`` and ``m3``, i.e. not
-      the usual skewness. It is not normalized to the power.
+    - ``spectral_skewness`` (no unit): standardized skewness, i.e. the third central moment divided by the second central
+      moment to the power of 1.5. It does not depend on the total power. It is 0 for a symmetric spectrum and positive if
+      the spectrum has a longer tail towards high frequencies. NaN if all power is at one frequency.
 
     If a PSD contains NaN, all features are NaN. If it is 0 everywhere, ``total_power`` is 0 and all others are NaN.
     """
@@ -73,13 +76,18 @@ class PsdFeatureExtraction(BaseAlgorithm):
                 return np.nan
             return float(freq[min(np.searchsorted(cumulative, q * cumulative[-1]), len(freq) - 1)])
 
-        m2, m3 = np.sum(freq**2 * power) * step, np.sum(freq**3 * power) * step
+        mean = np.sum(freq * power) * step / total if total > 0 else np.nan
+        # a spectrum with a single frequency has no spread and therefore no defined skewness
+        skewness = np.nan
+        if np.count_nonzero(power) > 1:
+            m2, m3 = (np.sum((freq - mean) ** order * power) * step / total for order in (2, 3))
+            skewness = m3 / m2**1.5
         return {
             "total_power": total,
-            "mean_frequency": np.sum(freq * power) * step / total if total > 0 else np.nan,
+            "mean_frequency": mean,
             "median_frequency": quantile(0.5),
             "mode_frequency": freq[np.argmax(power)] if total > 0 else np.nan,
-            "spectral_skewness": m3 / m2**1.5 if m2 > 0 else np.nan,
+            "spectral_skewness": skewness,
             "bandwidth_95": quantile(0.975) - quantile(0.025),
             "f25": quantile(0.25),
             "f50": quantile(0.5),

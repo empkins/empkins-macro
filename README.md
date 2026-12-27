@@ -150,9 +150,9 @@ spectral_features = PsdFeatureExtraction().apply(spectrum).output_
 ```
 
 `CopPathZeroCrossings` and `CopBackwardsLeaning` are used in the same way; the latter expects only the sagittal axis
-(e.g. `cop[["y"]]`) and requires `sampling_rate_hz`. The default filters of
-`RotarySpectralAnalysis` leave almost no usable frequency band; they are under discussion
-([#6](https://github.com/empkins/empkins-macro/issues/6)).
+(e.g. `cop[["y"]]`) and requires `sampling_rate_hz`. `RotarySpectralAnalysis` estimates the spectra of the clockwise and
+the counterclockwise component with Welch's method (segments of 10 s, 0.05-10 Hz); its docstring describes the method,
+the definition of the directions and how to reproduce old results.
 
 ## Migration from feature dictionaries
 
