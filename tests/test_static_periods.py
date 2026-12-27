@@ -8,7 +8,7 @@ hard-coded and were re-pinned deliberately for this correction.
 
 import pytest
 
-from empkins_macro.feature_extraction.body_posture_expert._static_periods import _static_periods_per_body_part
+from empkins_macro.feature_extraction.body_posture_expert._static_periods import StaticPeriods
 
 from ._static_periods_cases import CASES, KWARGS, SAMPLING_RATE, make_data
 
@@ -31,18 +31,15 @@ EXPECTED = {
 
 
 @pytest.mark.parametrize("case", list(CASES))
-def test_static_periods_per_body_part(case):
+def test_static_periods(case):
     static_windows = CASES[case]
-    result = _static_periods_per_body_part(
-        make_data(static_windows),
-        "calc",
-        list(static_windows),
-        "vel",
-        SAMPLING_RATE,
-        KWARGS["window_sec"],
-        KWARGS["overlap_percent"],
-        KWARGS["threshold"],
+    feature = StaticPeriods(
+        body_parts=[list(static_windows)],
+        data_format="calc",
+        channel="vel",
+        **KWARGS,
     )
+    result = feature.extract(make_data(static_windows), system="xsens", sampling_rate_hz=SAMPLING_RATE).periods_
     start, end = EXPECTED[case]
     assert list(result["start"]) == pytest.approx(start)
     assert list(result["end"]) == pytest.approx(end)

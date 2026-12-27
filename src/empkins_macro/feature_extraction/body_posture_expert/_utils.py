@@ -1,9 +1,10 @@
-from collections.abc import Sequence
-
 import warnings
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
+
+from empkins_macro.feature_extraction._time_index import _caller_stacklevel
 
 _INDEX_LEVELS: Sequence[str] = ["body_part", "type", "channel", "axis", "metric"]
 _INDEX_LEVELS_OUT: Sequence[str] = ["body_part", "channel", "type", "metric", "axis"]
@@ -88,12 +89,17 @@ def _warn_if_index_mismatch(data: pd.DataFrame, sampling_rate: float) -> None:
             f"{1 / mean:.6g} Hz) does not match the given sampling_rate ({sampling_rate:g} Hz, i.e. {expected:.6g} s). "
             "Durations, counts and ratios are computed with the given sampling_rate.",
             UserWarning,
-            stacklevel=3,
+            stacklevel=_caller_stacklevel(),
         )
 
 
 def compute_params_from_start_end_time_array(
-    start_end: pd.DataFrame | None, data: pd.DataFrame, sampling_rate: float, n_valid_samples: int | None = None
+    start_end: pd.DataFrame | None,
+    data: pd.DataFrame,
+    sampling_rate: float,
+    n_valid_samples: int | None = None,
+    *,
+    check_index: bool = True,
 ) -> pd.Series:
     """Compute count, ratio and duration statistics of events.
 
@@ -113,6 +119,8 @@ def compute_params_from_start_end_time_array(
     n_valid_samples : int, optional
         Number of samples without missing values. If given, ``count_per_min`` and ``ratio_percent`` refer to the valid
         duration ``n_valid_samples / sampling_rate`` instead of the recording length. All features are NaN if it is 0.
+    check_index : bool, optional
+        ``False`` skips the comparison of the index with ``sampling_rate``, for callers that already did it once.
 
     Returns
     -------
@@ -120,7 +128,8 @@ def compute_params_from_start_end_time_array(
         ``count_per_min``, ``ratio_percent``, ``max_duration_sec``, ``mean_duration_sec``, ``std_duration_sec``.
     """
     sampling_rate = _check_sampling_rate(sampling_rate)
-    _warn_if_index_mismatch(data, sampling_rate)
+    if check_index:
+        _warn_if_index_mismatch(data, sampling_rate)
     data_len = (len(data) if n_valid_samples is None else n_valid_samples) / sampling_rate
     if start_end is None or n_valid_samples == 0:
         return pd.Series(

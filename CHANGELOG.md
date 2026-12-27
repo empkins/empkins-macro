@@ -2,33 +2,183 @@
 
 ## Unreleased
 
+### ⚠️ Breaking: motion features are configured as classes, the function API was removed
+
+The generic and expert motion features are now tpcp algorithms that are combined in a `MotionFeatureSet`, in Python or
+in a YAML file (see "Added"). **The following functions and modules were removed without a compatibility layer:**
+
+| Removed | Use instead |
+| --- | --- |
+| `extract_generic_features`, `extract_expert_features` | `MotionFeatureSet` |
+| `empkins_macro.feature_extraction.generic` with its functions (`mean`, `std_norm`, `fft_aggregated`, ...) | `GenericFeatures(features=["mean", "std_norm", ...])` |
+| `static_periods`, `below_threshold`, `euclidean_distance`, `flexion`, `range_of_motion`, `absolute_movement` in `body_posture_expert` | `StaticPeriods`, `BelowThreshold`, `EuclideanDistance`, `Flexion`, `RangeOfMotion`, `AbsoluteMovement` |
+
+Migration (before / after):
+
+```python
+hands = ["LeftHand", "RightHand"]
+static = {"static_periods": {"data_format": "mvnx_segment", "channel": "vel", "body_part": hands, "sampling_rate": 60}}
+mean = {"mean": {"data_format": "mvnx_segment", "param_dict": {"vel": hands}}}
+features = pd.concat([extract_expert_features(data, static, "xsens"), extract_generic_features(data, mean, "xsens")])
+```
+
+```python
+hands = ["LeftHand", "RightHand"]
+static = StaticPeriods(data_format="mvnx_segment", channel="vel", body_parts=[hands])  # both hands as one group
+mean = GenericFeatures(["mean"], data_format="mvnx_segment", channels=["vel"], body_parts=hands)  # two results
+feature_set = MotionFeatureSet([("static_hands", static), ("mean_hands", mean)])
+features = feature_set.extract(data, system="xsens", sampling_rate_hz=60).features_
+```
+
+The README contains the same migration for configuration files and a table of all parameters.
+
+**The API change alone does not change any result:** values, index and labels of the features are the same (pinned by
+references generated with the old functions). Results do change by the corrections listed below, which require
+recomputing the features. Differences in behavior:
+
+- The options `suffix` and `axis` (label only; `Flexion` still has `axis`) were removed, so the labels are always the
+  default ones. `min_distance_cutoff` of `euclidean_distance` and `data_format` of `absolute_movement` never had an
+  effect and were removed as well.
+- Unknown parameters, e.g. typos, raise an error. Before, the expert feature functions ignored them silently.
+- An unknown feature or `system` raises a `ValueError`.
+- The passed data are not modified. Before, a `DatetimeIndex` was converted to seconds in place.
+- Two entries that compute the same feature (same labels), e.g. `static_periods` with two thresholds, raise a
+  `ValueError` instead of returning rows that cannot be distinguished. Run the feature set once per setting.
+- A body part, channel or data format that is missing in the data raises a `ValueError` that lists the available names
+  (before mostly a `KeyError`). This includes groups in which only some body parts have the channel: the generic features
+  and `absolute_movement` were silently computed from the remaining body parts before.
+- Errors in a `MotionFeatureSet` start with the name of the failing feature.
+- `Flexion` raises a `ValueError` for a group of joints. Before, only the first one was used.
+
+`extract_spatio_temporal_features`, `extract_tug_features`, `extract_temporal_features`, `clean_features`,
+`relative_to_baseline` and `condition_difference` are not affected by this change (see the gait and TUG section for their
+other changes).
+
 ### Added
 
-- `MotionFeatureExtractor` (`empkins_macro.feature_extraction`): tpcp algorithm that computes generic or expert
-  features from a feature dictionary (`feature_dict`, `feature_type="generic" | "expert"`). `extract(data, *, system,
-  sampling_rate_hz=None)` returns `self`; the result is in `features_` and is cleared at the start of every run. It only
-  orchestrates the existing feature functions, so the results are identical to calling them directly (pinned by parity
-  tests). `sampling_rate_hz` follows the semantics of `sampling_rate` in `extract_expert_features` (injected into
-  features that have such a parameter, conflict with the parameter dict raises a `ValueError`, no default). `system` is
-  validated against `typing.get_args(MOTION_CAPTURE_SYSTEM)`, so every system known to `empkins-io` (e.g. `mediapipe`) is accepted.
-- `generic.__all__` lists the public generic feature functions.
+- `MotionFeatureSet`: combines named motion features, e.g. `MotionFeatureSet([("static_head", StaticPeriods(...)),
+  ("velocity", GenericFeatures(...))])`. Parameters are accessible individually for parameter searches
+  (`set_params(features__static_head__threshold=1e-4)`), the algorithms with their results are in `algorithms_`.
+- `MotionFeatureSet.from_config` and `MotionFeatureSet.to_config`: define a feature set in a YAML file (or a mapping) and
+  write the settings of an existing one, including all defaults. YAML anchors and merges can be used for shared
+  parameters. Files are read according to YAML 1.2 (`5e-5` is a number, `yes`/`no`/`on`/`off` are strings); duplicate
+  keys, unknown types and unknown or missing parameters raise an error that names the feature and the file. See
+  "Configuration file" in the README.
+- tpcp algorithms for the six expert features (`empkins_macro.feature_extraction.body_posture_expert`):
+  `StaticPeriods`, `BelowThreshold`, `EuclideanDistance`, `Flexion`, `RangeOfMotion` and `AbsoluteMovement`. All
+  settings are explicit constructor parameters. The action `extract(data, *, system, sampling_rate_hz=None)` stores the
+  features in `features_`.
+  - `body_parts` is always a list and every element gives its own result: a body part (`"Head"`), a named group
+    (`"Trunk"`), or an inner list as one group (`["LeftHand", "RightHand"]`, label `LeftHand_RightHand`). Example:
+    `StaticPeriods(body_parts=["Head", "Trunk", ["LeftHand", "RightHand"]])`. `AbsoluteMovement` uses `["TotalBody"]`
+    for all body parts.
+  - `EuclideanDistance` has the parameter `pairs` instead, e.g. `pairs=[["LeftHand", "RightHand"], ["LeftHand",
+    "Head"]]`.
+  - `Flexion` and `RangeOfMotion` only accept single joints; a group raises a `ValueError`.
+  - `StaticPeriods`, `BelowThreshold` and `EuclideanDistance` give access to the detected periods: `periods_` with
+    `start` and exclusive `end` in seconds and the index levels `body_part` and `period`. `EuclideanDistance` also
+    provides the distance per sample (`distance_`, one column per pair).
+  - `StaticPeriods` has the parameter `overlap_fraction` (`0.5` = 50 %) instead of `overlap_percent`.
+- `GenericFeatures`: tpcp algorithm for the generic features, e.g. `GenericFeatures(["mean_norm", "std_norm"],
+  data_format="mvnx_segment", channels=["vel", "acc"], body_parts=["Head", "Trunk", ["LeftHand", "RightHand"]])`. Every
+  feature is computed for every channel and every element of `body_parts`; the features of a group are averaged over its
+  body parts. The docstring lists all features. It has the same `extract` action as the expert features.
+  - Features that write the same rows (e.g. `fft_aggregated` and `fft_aggregated_nan_safe`) raise a `ValueError`.
+  - A feature that cannot be computed at all (e.g. only missing values) is reported on `stderr` and skipped if other
+    features give results. A `ValueError` is raised only if nothing can be computed.
+- `BaseMotionFeature`: base class for own motion features.
+- New dependency: `pyyaml>=6.0`.
 - `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` (`min_max`, `diff_head_tail`,
   `average_decrease`, `percent_decrease`, `approximation_2d`, `slope`) have a new optional parameter
   `participant_level`: the name of the index level with the participant IDs. Default: `participant`.
 
-### Changed
+### ⚠️ Gait and TUG: tpcp actions (breaking API)
 
-- `extract_generic_features` and `extract_expert_features` now delegate to `MotionFeatureExtractor`. Results are
-  unchanged (bit-identical). They no longer modify the passed data (a `DatetimeIndex` was converted to seconds in
-  place before) or the feature dictionary (`_sanitize_multicolumn_input` replaced `param_dict[channel]` in place),
-  and an unknown feature name raises a `ValueError` instead of an `AssertionError`. An unknown `system` now raises a
-  `ValueError` (before it was passed on to the feature functions).
+`StrideDetection` and `TUG` no longer compute in the constructor. They are tpcp algorithms: the constructor only stores
+parameters, actions return `self`, results are attributes with a trailing underscore and are removed at the start of
+every action and after a failed run (`clone()` works, constructor parameters are never modified). The sampling rate is
+an explicit argument. They derive from a private `_AlgorithmWithResults` and deliberately do **not** use the COP
+`apply`/`output_` contract; `BaseAlgorithm` is unchanged (it now inherits the result lifecycle `_clear_results` from
+that private base).
+
+- `StrideDetection(turning_threshold_deg=5.0, max_stride_time_sec=2.0, event_distance_m=0.4,
+  event_prominence_m=0.2, quaternion_order="xyzw")` with actions `detect(data, *, sampling_rate_hz)`
+  (strides and walking bouts only) and `extract(data, *, sampling_rate_hz)` (also the features). The public method
+  `calc_spatio_temporal_features` was removed; use `extract`.
+  Results: `data_`, `sampling_rate_hz_`, `stride_events_`, `walking_bouts_`, `features_`.
+- `TUG(movement_threshold=0.05, smoothing_window_samples=20, stride_threshold_m=0.4, quaternion_order="xyzw")` with
+  the action `extract(data, *, sampling_rate_hz)`. The public method `TUG.extract_tug_features` was removed; use
+  `extract`. Results: `data_`, `sampling_rate_hz_`, `start_`, `end_`, `features_`. `TUG` is exported from
+  `empkins_macro.feature_extraction.tug`.
+- **Breaking:** `extract_spatio_temporal_features(data, feature_dict=None, *, sampling_rate_hz)` and
+  `extract_tug_features(data, *, sampling_rate_hz)` require the sampling rate (keyword-only, no default; omitting it
+  raises a `TypeError`). Main assumed 60 Hz silently (and `extract_spatio_temporal_features` crashed anyway). An
+  unknown feature name raises a `ValueError` instead of an `AssertionError`.
+- Input is validated: DataFrame, finite positive rate, strictly increasing and finite time index (a `DatetimeIndex` is
+  converted to seconds since the first sample), valid thresholds. The time index is **not** required to be uniform:
+  a `UserWarning` is issued only if the sample spacing deviates by more than 1 % from `1 / sampling_rate_hz`
+  (median, as for the expert features, **and** mean spacing, so that timestamps rounded to milliseconds, e.g. 16/17 ms
+  at 60 Hz, do not warn). Input data are never modified. Rounded or jittered timestamps (the MVNX reader gives integer
+  milliseconds / 1000, which is not a regular grid at 60, 120 or 240 Hz) are supported: the stride event times are
+  converted to sample positions by their position in the time index, not by `time * sampling_rate`.
+  Dropped frames are not repaired: `StrideDetection.extract` issues a `UserWarning` if the index
+  has a gap larger than 1.5 sample periods, because the position-based `gait_velocity` and `cadence` are biased then
+  (e.g. +11 % if every 10th frame is missing); interpolate missing frames first.
+- Orientation columns named `x`, `y`, `z`, `w` are selected by name; unnamed columns (`q0` ... `q3` of the MVNX reader)
+  are read positionally as `xyzw` (as before) or as `wxyz` with `quaternion_order="wxyz"`.
+- The `print` of the stride count was removed.
+
+Migration:
+
+| Before | Now |
+| --- | --- |
+| `sd = StrideDetection(data); sd.calc_spatio_temporal_features(sampling_rate=60); sd.features` | `sd = StrideDetection().extract(data, sampling_rate_hz=60); sd.features_` |
+| `sd._min_vel_event_list`, `sd._sequence_list` | `sd.stride_events_`, `sd.walking_bouts_` |
+| `sd.data` | `sd.data_` |
+| `t = TUG(data); t.extract_tug_features(); t.features, t.start, t.end` | `t = TUG().extract(data, sampling_rate_hz=60); t.features_, t.start_, t.end_` |
+| `extract_spatio_temporal_features(data)` / `extract_tug_features(data)` | `extract_spatio_temporal_features(data, sampling_rate_hz=60)` / `extract_tug_features(data, sampling_rate_hz=60)` (required) |
+
+Result changes (verified against main 271fbd5 on synthetic, deterministic data with
+`tests/data/generate_gait_tug_main_reference.py`; main does not run on pandas 2, see below):
+
+- Main raised `AttributeError: 'DataFrame' object has no attribute 'append'` for **every** input with at least one
+  stride (`DataFrame.append` was removed in pandas 2; used by `_cut_data` and `_get_gait_sequence`). Replaced by
+  `pd.concat` (same semantics: `loc[start:end]` is inclusive; no sequences give an empty frame). With `append`
+  restored, all gait features, stride events (`start`, `end`, `tc`, `ic`, `min_vel`, `pre_ic`) and the TUG features,
+  `start` and `end` of the new code are **identical to main (max. absolute and relative deviation 0.0)** for the
+  single-bout (60 and 100 Hz), two-bout and two TUG cases (and, for the stride events, the 1.07 s case); see
+  `tests/test_gait_tug_parity.py`.
+- Only deviation of the values: the `end` of the last of several walking bouts was `NaN` on main under pandas 2
+  (`sequ.iloc[-1]["end"] = ...` is a no-op chained assignment). Now it is the end of the last stride (two-bout case,
+  left/right: `NaN` -> 19.25 s / 18.75 s). `features_` does not depend on the bouts and is unaffected.
+- Data without any stride: main raised `ValueError: Columns must be same length as key`; now `features_` is an empty
+  frame with the usual index/column names and the high-level function returns an empty frame.
+- TUG without movement: main raised a numpy `argmax` error; now `ValueError: No TUG movement interval detected`. Missing
+  standing transition or fewer than two step peaks raise a clear `ValueError` (main: `IndexError`).
+- Sample positions for gaitmap: main passed `time * sampling_rate` as event samples, and gaitmap casts `ic - start` to
+  `Int64`. On a time index that is not exactly `k / sampling_rate` (millisecond-rounded timestamps, nanosecond
+  datetimes, a stride period that is not a whole number of samples such as 1.07 s) that cast raised `TypeError:
+  cannot safely cast non-equivalent object to int64` in main's `calc_spatio_temporal_features`. All event times are labels of
+  the time index, so they are now converted by index position. On an exact grid starting at 0 the positions are
+  identical to `time * sampling_rate`, so the results above are unchanged. The synthetic case with a 1.07 s stride
+  period is stored in the reference as well: main crashes in the feature calculation there, its stride events are
+  reproduced exactly and the stride times are within one sample of 1.07 s.
+
+Fixed:
+
+- `torso_bounce` (`body_posture_gait`) raised `TypeError: _apply_func_per_group() missing ... 'system'` and was not
+  importable from `body_posture_gait` (`__init__` imported `_torso_bounce` but exported `torso_bounce`). It now takes
+  `system` (default `"xsens"`), is exported, and returns the mean vertical (`z`) velocity per body part and channel
+  (before: a mis-indexed `data["T8"]["vel"]["z"]`; the feature name is now `torso_bounce`, not `abs_max`).
+
+Not changed: all COP code, tests and results (`path_length_mm`, `cop_main_reference.json`).
 
 ### Deprecated
 
-- These functions no longer require an index level called `subject`. `subject` is still used if there is no level
-  `participant` and `participant_level` is not set, but it emits a `DeprecationWarning`. Migration: rename the level to
-  `participant` or pass `participant_level="subject"`. The numerical results do not change.
+- `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` no longer require an index level
+  called `subject`. `subject` is still used if there is no level `participant` and `participant_level` is not set, but
+  it emits a `DeprecationWarning`. Migration: rename the level to `participant` or pass `participant_level="subject"`.
+  The numerical results do not change.
 
 ### ⚠️ Numerical change: event durations and sampling rate (closes #2)
 
@@ -42,23 +192,11 @@
 - The real sampling rate is used for `count_per_min`, `ratio_percent` and the recording length. Before, a hard-coded
   60 Hz was used for the recording length in all three functions, so `count_per_min` and `ratio_percent` were wrong by
   the factor `60 / sampling_rate` for every non-60-Hz recording (for 10 Hz data ratios above 100 % were possible).
-- **API:** `sampling_rate` (Hz) is now a required parameter of `below_threshold` and `euclidean_distance` (second
-  positional parameter after `body_part`, as already in `static_periods`) and of the helpers
-  `start_end_array_indices_to_time` and `compute_params_from_start_end_time_array`. There is no silent 60 Hz default
-  anymore; a missing sampling rate raises a `TypeError`, a non-positive or non-finite one a `ValueError`. If the
+- **API:** the sampling rate (Hz) is required for these three features (`sampling_rate_hz` of `extract`) and for the
+  helpers `start_end_array_indices_to_time` and `compute_params_from_start_end_time_array` (`sampling_rate`). There is no
+  silent 60 Hz default anymore; a missing, non-positive or non-finite sampling rate raises an error. If the
   index of the data is in seconds (or datetime/timedelta) and both its median and its mean sample spacing deviate by
   more than 1 % from `1 / sampling_rate`, a `UserWarning` is issued (timestamps rounded to milliseconds do not warn).
-- `extract_expert_features` has a new optional parameter `sampling_rate`. It is passed to every feature function that
-  has a `sampling_rate` parameter (`static_periods`, `below_threshold`, `euclidean_distance`) unless the parameter dict
-  of the feature already contains it; differing values raise a `ValueError`. Migration:
-
-  ```python
-  extract_expert_features(data, feature_dict, system="xsens", sampling_rate=60)
-  # or per feature: {"euclidean_distance": {"body_part": [...], "sampling_rate": 60}}
-  ```
-
-  Dicts that contain a placeholder string for `sampling_rate` must still have it replaced (or removed), otherwise the
-  conflict check raises a `ValueError`.
 - `start_end_array_indices_to_time` no longer modifies its input array and validates its input.
 
 Example (one 2 s event in a 10 s recording; before / after):
@@ -90,7 +228,7 @@ by this correction.
   in `below_threshold` (its threshold is relative to the maximum). For several body parts, one such part is enough.
 - Unchanged: a constant non-zero signal in `below_threshold` is never below its threshold (0 %), and a constant distance
   in `euclidean_distance` is compared with the absolute threshold as usual. Missing body parts or channels still raise
-  a `KeyError`.
+  an error.
 - `clean_features` drops NaN features, so affected recordings may now be dropped there instead of contributing 0 values.
 
 Example (10 s at 10 Hz, one 3 s event; before / after, with the sampling rate correction above already applied):
@@ -117,7 +255,7 @@ and the `*_norm` variants (see below).
 - **Now:** the aggregate is computed per axis and yields one row per axis (x, y, z). Values are pinned against an
   independent numpy reference.
 - `fft_aggregated(data, param)` returns exactly one aggregate per call (default `"centroid"`); passing several raises
-  a `ValueError` instead of silently returning only the first. The generic wrappers still call it once per aggregate.
+  a `ValueError` instead of silently returning only the first. `GenericFeatures` calls it once per aggregate.
 - NaN is returned if an axis is empty, contains non-finite values or is all zero.
 - `fft_aggregated_nan_safe` uses the longest section in which **all** axes are finite (before: only the first column
   was inspected).

@@ -1,4 +1,4 @@
-"""Synthetic inputs for the static-period regression tests (shared with the baseline generator)."""
+"""Synthetic inputs for the static-period regression tests."""
 
 import numpy as np
 import pandas as pd
@@ -6,7 +6,7 @@ import pandas as pd
 SAMPLING_RATE = 10.0
 WINDOW_SEC = 1
 N_SAMPLES = 100  # 10 windows of 10 samples
-KWARGS = {"window_sec": WINDOW_SEC, "overlap_percent": 0.5, "threshold": 0.0001}
+KWARGS = {"window_sec": WINDOW_SEC, "overlap_fraction": 0.5, "threshold": 0.0001}
 
 # per case: {body_part: windows (0-9) that are static}
 CASES = {
