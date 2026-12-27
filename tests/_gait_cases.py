@@ -23,6 +23,8 @@ def synthetic_motion(
 
     As in real gait, the toe of the front foot points up (initial contact) and the toe of the rear foot points down
     (terminal contact). During ``turn`` (s), all segments rotate by 90 degrees to the left (orientations only).
+    Every foot lands at its peak in front of the other one and leaves the floor 10 % of the stride after its peak
+    behind it, so swing and stance are 40 % and 60 % of the stride. The heel leaves the floor before the toe.
     Orientations with the default ``quat_axes`` are stored like in MVNX files (scalar first), otherwise by axis name.
     """
     t = np.arange(count) / fs
@@ -54,6 +56,12 @@ def synthetic_motion(
     for part in JOINTS:
         for axis in "xyz":
             data[("mvnx_joint", part, "ang", axis)] = np.sin(t) * 10 + (1 if "Left" in part else 2)
+    for side, offset in (("left", 0.0), ("right", 0.5)):
+        landing = 0.25 + offset - 0.5 / (fs * period)  # at the nearest sample
+        since_landing = np.round(t / period - landing, 9) % 1  # part of the stride
+        for part, start, end in (("heel", 0.0, 0.4), ("toe", 0.1, 0.6)):
+            on_floor = (since_landing >= start) & (since_landing < end)
+            data[("foot_contact", "FootContacts", side, part)] = (on_floor | (envelope == 0) | (not walking)) * 1.0
     result = pd.DataFrame(data, index=pd.Index(t, name="t"))
     result.columns.names = ["data_format", "body_part", "channel", "axis"]
     return result

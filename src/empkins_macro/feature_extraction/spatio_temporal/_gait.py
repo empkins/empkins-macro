@@ -52,6 +52,7 @@ class StrideDetection(_AlgorithmWithResults):
     stride_events_ : dict of pd.DataFrame
         Cleaned stride events of the ``"left"`` and ``"right"`` foot (index: stride id, columns ``start``, ``end``,
         ``tc``, ``ic``, ``min_vel``, ``pre_ic``, ``hip_turn``; times in seconds). Empty if no stride was found.
+        ``tc`` is the first sample without foot contact, ``ic`` and ``pre_ic`` are the first samples with contact.
     walking_bouts_ : dict of pd.DataFrame
         Start and end (seconds) of the walking bouts of each foot. Empty if no stride was found.
     features_ : pd.DataFrame
@@ -60,10 +61,13 @@ class StrideDetection(_AlgorithmWithResults):
 
     Notes
     -----
-    A stride starts and ends at the minimum foot velocity during stance. The column level ``channel`` of ``features_``
+    Steps are found at the peaks of the distance between both feet. A stride starts and ends at the minimum foot velocity
+    during stance. The initial and terminal contacts (IC, TC) are taken from the foot contacts that Xsens stores in the
+    MVNX file (heel or toe on the floor). Contacts that are lost for a few samples during stance are ignored; strides
+    whose contact does not change before and after the middle of the swing are dropped. The column level ``channel`` of ``features_``
     contains the following parameters. Those marked with * are calculated by gaitmap
     (:class:`~gaitmap.parameters.TemporalParameterCalculation`,
-    :class:`~gaitmap.parameters.SpatialParameterCalculation`), IC and TC are the initial and terminal foot contact.
+    :class:`~gaitmap.parameters.SpatialParameterCalculation`).
 
     ============================ =========== =====================================================================
     Parameter                    Unit        Description
@@ -126,8 +130,9 @@ class StrideDetection(_AlgorithmWithResults):
         ----------
         data : pd.DataFrame
             Xsens data with the columns ``mvnx_segment`` (segments ``LeftFoot``, ``RightFoot``, ``Pelvis``;
-            channels ``pos``, ``vel``, ``ori``) and ``mvnx_joint`` (knee and elbow angles). The index must be strictly
-            increasing time in seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
+            channels ``pos``, ``vel``, ``ori``), ``mvnx_joint`` (knee and elbow angles) and ``foot_contact`` (contacts
+            of ``heel`` and ``toe`` of both feet, as in the MVNX reader). The index must be strictly increasing time in
+            seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
             spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not
             modified.
         sampling_rate_hz : float
@@ -143,7 +148,7 @@ class StrideDetection(_AlgorithmWithResults):
         TypeError
             If ``data`` is not a data frame.
         ValueError
-            If the sampling rate, thresholds, time index or quaternions are invalid.
+            If the sampling rate, thresholds, time index or quaternions are invalid or the foot contacts are missing.
         """
         self._clear_results()
         try:
@@ -354,6 +359,10 @@ class StrideDetection(_AlgorithmWithResults):
             "right": _get_min_vel(stride_event_times["right"], self.segment_data["RightFoot"]),
         }
 
+        # the peaks only separate the steps: both feet have the same peak, the contacts of each foot differ
+        for side, events in stride_event_times.items():
+            stride_event_times[side] = _use_foot_contacts(events, _get_foot_contact(self.data_, side))
+
         min_vel_event_list = {
             "left": _build_min_vel_event_list(stride_event_times["left"], min_vel["left"]),
             "right": _build_min_vel_event_list(stride_event_times["right"], min_vel["right"]),
@@ -365,6 +374,8 @@ class StrideDetection(_AlgorithmWithResults):
         cleaned, bouts = {}, {}
         for side, events in self.stride_events_.items():
             events = events.dropna()
+            in_order = (events.pre_ic <= events.start) & (events.start < events.tc) & (events.ic <= events.end)
+            events = events[in_order]
             if not events.empty:
                 converted = _convert_position_and_orientation(
                     self.segment_data["Pelvis"],
@@ -558,6 +569,39 @@ def _get_stride_events_new(
     ic = pd.Series(angle_at_event[angle_at_event >= 0].index)
 
     return pd.concat((ic, tc), keys=["ic", "tc"], axis=1)
+
+
+def _get_foot_contact(data: pd.DataFrame, side: str) -> pd.Series:
+    """Return whether the heel or the toe of a foot is on the floor."""
+    columns = [("foot_contact", "FootContacts", side, part) for part in ("heel", "toe")]
+    missing = [column for column in columns if column not in data.columns]
+    if missing:
+        raise ValueError(f"The initial and terminal contacts require the MVNX foot contacts, missing: {missing}")
+    contact = data[columns]
+    if contact.isna().to_numpy().any():
+        raise ValueError("Foot contacts must not contain missing values")
+    return (contact > 0).any(axis=1)
+
+
+def _use_foot_contacts(stride_events: pd.DataFrame, contact: pd.Series) -> pd.DataFrame:
+    """Replace the foot-distance peaks around every swing by the contact changes of the foot.
+
+    ``tc`` is the last loss of contact before the middle between both peaks and ``ic`` is the first contact after it.
+    This skips short interruptions of the contact during stance. NaN if there is no contact change up to the peaks of
+    the neighboring swings.
+    """
+    change = np.diff(contact.to_numpy().astype(int))
+    times = contact.index.to_numpy()[1:]
+    lost, gained = times[change == -1], times[change == 1]
+    previous_ic = stride_events["ic"].shift(1).fillna(-np.inf)
+    next_tc = stride_events["tc"].shift(-1).fillna(np.inf)
+    events = []
+    for tc, ic, lower, upper in zip(stride_events["tc"], stride_events["ic"], previous_ic, next_tc, strict=True):
+        middle = (tc + ic) / 2  # NaN without ic: no event is found
+        before = lost[(lost > lower) & (lost <= middle)]
+        after = gained[(gained > middle) & (gained < upper)]
+        events.append((before[-1] if len(before) else np.nan, after[0] if len(after) else np.nan))
+    return pd.DataFrame(events, columns=["tc", "ic"], index=stride_events.index, dtype=float)
 
 
 def _calc_cadence(df: pd.DataFrame) -> pd.Series:

@@ -6,6 +6,9 @@ was removed), so the generator restores it; everything else is main's code.
 
 Main read the orientations of MVNX files (scalar first) as ``xyzw``. This inverts the foot angles and loses the heading:
 ``ic_angle`` and ``tc_angle`` have the opposite sign and turning strides are not recognized (case ``turn``).
+
+Main used the same foot-distance peak as initial contact of one foot and terminal contact of the other one. The terminal
+contact now is the end of the foot contact, in these data 10 % of a stride after the peak (see ``_gait_cases``).
 """
 
 import json
@@ -30,12 +33,14 @@ def _values(entry):
     )
 
 
-def _flip_foot_angles(frame):
-    """Undo the corrected sign of the foot angles to compare with main."""
-    flipped = frame.copy()
-    for angle in ("ic_angle", "tc_angle"):
-        flipped["gait_features", "SpatialFeatures", angle, "0"] *= -1
-    return flipped
+def _as_main(frame, period):
+    """Undo the corrected sign of the foot angles and the corrected terminal contact to compare with main."""
+    changed = frame.copy()
+    changed["gait_features", "SpatialFeatures", "ic_angle", "0"] *= -1
+    changed["gait_features", "SpatialFeatures", "tc_angle", "0"] *= -1 / np.cos(0.2 * np.pi)  # 30 degrees at the peak
+    changed["gait_features", "TemporalFeatures", "swing_time", "0"] += 0.1 * period
+    changed["gait_features", "TemporalFeatures", "stance_time", "0"] -= 0.1 * period
+    return changed
 
 
 def _assert_matches(frame, entry, rtol=1e-12, atol=0):
@@ -45,18 +50,24 @@ def _assert_matches(frame, entry, rtol=1e-12, atol=0):
 
 
 @pytest.mark.parametrize("name", STRAIGHT_CASES)
-def test_gait_features_and_events_match_main_except_the_sign_of_the_foot_angles(name):
+def test_gait_features_and_events_match_main_except_the_corrections(name):
     data, rate = GAIT_CASES[name]()
     algo = StrideDetection().extract(data, sampling_rate_hz=rate)
     ref = REF["gait"][name]
     if "features" in ref:
-        _assert_matches(_flip_foot_angles(algo.features_), ref["features"], atol=1e-10)
+        _assert_matches(_as_main(algo.features_, period=1.0), ref["features"], atol=1e-10)
     else:  # main crashes in gaitmap (non-integer event samples); the stride events still match
         assert "cannot safely cast" in ref["features_error"]
         stride_time = algo.features_[("gait_features", "TemporalFeatures", "stride_time", "0")]
         np.testing.assert_allclose(stride_time.to_numpy(), 1.07, atol=1 / 60 + 1e-9)  # events lie on samples
+    period = 1.07 if name == "period_1p07" else 1.0
     for side in ("left", "right"):
-        _assert_matches(algo.stride_events_[side][EVENT_COLUMNS], ref["events"][side])
+        events, main = algo.stride_events_[side][EVENT_COLUMNS], ref["events"][side]
+        main_tc = pd.DataFrame(_values(main), columns=EVENT_COLUMNS)["tc"].to_numpy()
+        np.testing.assert_allclose(events["tc"] - main_tc, 0.1 * period, atol=1 / rate)
+        if name != "period_1p07":
+            np.testing.assert_allclose(events["tc"] - main_tc, 0.1, atol=1e-9)
+        _assert_matches(events.assign(tc=main_tc), main)
     assert len(algo.stride_events_["left"]) > 5
 
 
@@ -70,6 +81,7 @@ def test_turning_strides_are_dropped():
         straight = main[(main["end"] <= 8) | (main["start"] >= 11)]
         assert len(main) == 18
         assert len(straight) == kept
+        straight = straight.assign(tc=straight["tc"] + 0.1)  # end of the foot contact
         np.testing.assert_allclose(algo.stride_events_[side][EVENT_COLUMNS], straight, rtol=1e-12)
     everything = StrideDetection(turning_threshold_deg=180).extract(data, sampling_rate_hz=rate)
     assert len(everything.features_) == 36

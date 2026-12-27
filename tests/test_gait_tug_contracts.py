@@ -223,18 +223,11 @@ def test_base_algorithm_contract_is_unchanged():
 def test_quaternion_order_and_named_axes():
     data = synthetic_motion()
     named = synthetic_motion(quat_axes=("x", "y", "z", "w"))
-    shuffled = named.copy()
-    shuffled.columns = pd.MultiIndex.from_tuples(
-        [
-            (a, b, c, {"x": "w", "y": "x", "z": "y", "w": "z"}.get(d, d) if c == "ori" else d)
-            for a, b, c, d in named.columns
-        ],
-        names=named.columns.names,
-    )  # now named by a *different* convention: values keep their column names, but are reordered by name
+    reordered = synthetic_motion(quat_axes=("z", "w", "x", "y"))  # other column order, selected by name
     first = StrideDetection().extract(data, sampling_rate_hz=60).features_
     by_name = StrideDetection().extract(named, sampling_rate_hz=60).features_
     pd.testing.assert_frame_equal(first, by_name)
-    assert StrideDetection().extract(shuffled, sampling_rate_hz=60).features_.shape == first.shape
+    pd.testing.assert_frame_equal(first, StrideDetection().extract(reordered, sampling_rate_hz=60).features_)
     # xyzw columns (w last) given positionally
     xyzw = data.copy()
     for part in ("LeftFoot", "RightFoot", "Pelvis"):
@@ -266,7 +259,72 @@ def test_initial_contact_belongs_to_the_front_foot_with_the_toe_up(quat_axes):
         assert (x[side].loc[events["tc"]] < x[other].loc[events["tc"]]).all()
     spatial = algo.features_["gait_features", "SpatialFeatures"]
     np.testing.assert_allclose(spatial["ic_angle", "0"], 30, atol=1e-6)
-    np.testing.assert_allclose(spatial["tc_angle", "0"], -30, atol=1e-6)
+    # the foot leaves the floor 10 % of the stride after its peak
+    np.testing.assert_allclose(spatial["tc_angle", "0"], -30 * np.cos(0.2 * np.pi), atol=1e-6)
+
+
+@pytest.mark.parametrize(("count", "fs"), [(900, 60), (1500, 100)])
+def test_stance_is_longer_than_swing(count, fs):
+    """Simulated: 40 % swing and 60 % stance, i.e. 10 % double support after every landing."""
+    algo = StrideDetection().extract(synthetic_motion(count=count, fs=fs), sampling_rate_hz=fs)
+    temporal = algo.features_["gait_features", "TemporalFeatures"].droplevel("axis", axis=1)
+    np.testing.assert_allclose(temporal["stride_time"], 1.0, atol=1e-9)
+    np.testing.assert_allclose(temporal["swing_time"], 0.4, atol=1e-9)
+    np.testing.assert_allclose(temporal["stance_time"], 0.6, atol=1e-9)
+
+
+def _contact(side, part):
+    return ("foot_contact", "FootContacts", side, part)
+
+
+def test_events_are_the_contact_changes_of_heel_or_toe():
+    data = synthetic_motion()
+    algo = StrideDetection().detect(data, sampling_rate_hz=60)
+    for side in ("left", "right"):
+        contact = data[[_contact(side, "heel"), _contact(side, "toe")]].any(axis=1)
+        before = contact.shift(1)
+        events = algo.stride_events_[side]
+        for landing in ("ic", "pre_ic"):
+            assert contact.loc[events[landing]].all()
+            assert not before.loc[events[landing]].any()
+        assert not contact.loc[events["tc"]].any()
+        assert before.loc[events["tc"]].all()
+
+
+def test_short_interruptions_of_the_contact_during_stance_are_ignored():
+    data = synthetic_motion()
+    expected = StrideDetection().extract(data, sampling_rate_hz=60)
+    flicker = data.copy()
+    for landing in expected.stride_events_["left"]["ic"]:  # no contact for two samples, 0.15 s after landing
+        rows = (data.index > landing + 0.14) & (data.index < landing + 0.18)
+        assert rows.sum() == 2
+        flicker.loc[rows, [_contact("left", "heel"), _contact("left", "toe")]] = 0.0
+    actual = StrideDetection().extract(flicker, sampling_rate_hz=60)
+    pd.testing.assert_frame_equal(actual.features_, expected.features_)
+
+
+def test_strides_without_a_contact_change_are_dropped():
+    data = synthetic_motion()
+    expected = StrideDetection().detect(data, sampling_rate_hz=60).stride_events_
+    stride = expected["left"].iloc[3]
+    dragged = data.copy()
+    dragged.loc[stride["start"] : stride["end"], _contact("left", "toe")] = 1.0  # the toe never leaves the floor
+    actual = StrideDetection().detect(dragged, sampling_rate_hz=60).stride_events_
+    assert 3 not in actual["left"].index
+    pd.testing.assert_frame_equal(actual["right"], expected["right"])
+    unaffected = expected["left"].drop(index=[3, 4])  # the next stride has no preceding initial contact
+    pd.testing.assert_frame_equal(actual["left"], unaffected)
+
+
+def test_missing_foot_contacts_fail_clearly_without_results():
+    data = synthetic_motion()
+    algo = StrideDetection().detect(data, sampling_rate_hz=60)
+    with pytest.raises(ValueError, match="require the MVNX foot contacts"):
+        algo.detect(data.drop(columns="foot_contact", level="data_format"), sampling_rate_hz=60)
+    assert get_results(algo) == {}
+    data.loc[data.index[5], _contact("left", "toe")] = np.nan
+    with pytest.raises(ValueError, match="missing values"):
+        algo.detect(data, sampling_rate_hz=60)
 
 
 def test_tug_angles_are_negative_if_the_person_leans_forward():
