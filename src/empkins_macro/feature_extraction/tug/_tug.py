@@ -20,7 +20,7 @@ from empkins_macro.feature_extraction._time_index import warn_if_rate_mismatch
 
 
 class TUG(_AlgorithmWithResults):
-    """Detect the Timed-Up-and-Go movement and compute its features.
+    r"""Detect the Timed-Up-and-Go movement and compute its features.
 
     The constructor only stores parameters; :meth:`extract` does the work, returns ``self`` and stores the results in
     attributes with a trailing underscore. Results of earlier runs are removed at the start of every run and after a
@@ -35,8 +35,9 @@ class TUG(_AlgorithmWithResults):
     stride_threshold_m : float
         Minimum distance between both feet (meters) for a step peak.
     quaternion_order : {"xyzw", "wxyz"}
-        Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3``); the
-        legacy implementation interpreted them as ``xyzw``.
+        Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3`` of the
+        MVNX reader). Which order is correct for these columns is not verified yet, see
+        `issue #5 <https://github.com/empkins/empkins-macro/issues/5>`_.
 
     Attributes
     ----------
@@ -48,7 +49,26 @@ class TUG(_AlgorithmWithResults):
         Start and end time (seconds) of the TUG.
     features_ : pd.DataFrame
         Column ``data`` indexed by ``features``: ``tug_time``, ``time_to_stand_up``, ``first_step_length``,
-        ``Head_min_angle``, ``Head_mean_angle``, ``T8_min_angle``, ``T8_mean_angle``, ``num_strides``.
+        ``Head_min_angle``, ``Head_mean_angle``, ``T8_min_angle``, ``T8_mean_angle``, ``num_strides``. See the notes.
+
+    Notes
+    -----
+    ================================== ==== ======================================================================
+    Feature                            Unit Description
+    ================================== ==== ======================================================================
+    ``tug_time``                       s    Duration of the TUG interval, ``end_ - start_``
+    ``time_to_stand_up``               s    Time from ``start_`` until the angle (see below) of the first upper
+                                            leg changes its sign, i.e. until the thigh is upright
+    ``first_step_length``              m    Displacement of the feet from ``start_`` to the second peak of the
+                                            distance between both feet (the larger value of both feet)
+    ``Head_min/mean_angle``            deg  Minimum and mean angle of the head
+    ``T8_min/mean_angle``              deg  Minimum and mean angle of the chest (T8)
+    ``num_strides``                    \-   Number of peaks of the distance between both feet. Every step gives one
+                                            peak, so despite the name these are steps, not strides
+    ================================== ==== ======================================================================
+
+    The angles are measured between the ``x`` axis of the segment and the horizontal plane and are positive if the axis
+    points downwards. The units require positions in meters, as in Xsens data.
     """
 
     movement_threshold: float
@@ -87,7 +107,8 @@ class TUG(_AlgorithmWithResults):
             Xsens data with ``mvnx_segment`` columns for ``T8``, ``Head``, ``LeftUpperLeg``, ``RightUpperLeg``,
             ``LeftFoot`` and ``RightFoot`` (channels ``pos``, ``vel``, ``ori``). The index must be strictly
             increasing time in seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
-            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not modified.
+            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not
+            modified.
         sampling_rate_hz : float
             Sampling rate of ``data`` in Hz.
 
@@ -244,10 +265,12 @@ def _get_floor_angle(data: pd.DataFrame, quaternion_order: QuaternionOrder = "xy
 
 
 def zero_crossings(df: pd.Series) -> np.ndarray:
+    """Return the positions of the last samples before a sign change."""
     return np.where(np.diff(np.signbit(df)))[0]
 
 
 def get_strides(data: pd.DataFrame, thres: float) -> pd.Series:
+    """Return the peaks of the distance between both feet above ``thres`` (meters), one per step, by time."""
     left_pos = data["mvnx_segment"]["LeftFoot"]["pos"]
     right_pos = data["mvnx_segment"]["RightFoot"]["pos"]
 

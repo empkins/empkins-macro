@@ -1,3 +1,5 @@
+"""Extraction of motion, gait, TUG, postural sway and temporal-change features."""
+
 from empkins_macro.feature_extraction._base_algorithm import BaseAlgorithm
 from empkins_macro.feature_extraction._feature_set import MotionFeatureSet
 from empkins_macro.feature_extraction._generic_features import GenericFeatures

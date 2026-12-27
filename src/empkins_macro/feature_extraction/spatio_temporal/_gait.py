@@ -41,7 +41,8 @@ class StrideDetection(_AlgorithmWithResults):
         Minimum prominence (meters) of the foot-distance peaks.
     quaternion_order : {"xyzw", "wxyz"}
         Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3`` of the
-        MVNX reader). The legacy implementation interpreted them as ``xyzw``.
+        MVNX reader). Which order is correct for these columns is not verified yet, see
+        `issue #5 <https://github.com/empkins/empkins-macro/issues/5>`_.
 
     Attributes
     ----------
@@ -56,7 +57,37 @@ class StrideDetection(_AlgorithmWithResults):
         Start and end (seconds) of the walking bouts of each foot. Empty if no stride was found.
     features_ : pd.DataFrame
         Gait parameters per stride (index ``side``, ``s_id``; columns ``data_format``, ``body_part``, ``channel``,
-        ``axis``). Empty (with the same index/column names) if a foot has no stride.
+        ``axis``). Empty (with the same index/column names) if a foot has no stride. See the notes for the parameters.
+
+    Notes
+    -----
+    A stride starts and ends at the minimum foot velocity during stance. The column level ``channel`` of ``features_``
+    contains the following parameters. Those marked with * are calculated by gaitmap
+    (:class:`~gaitmap.parameters.TemporalParameterCalculation`,
+    :class:`~gaitmap.parameters.SpatialParameterCalculation`), IC and TC are the initial and terminal foot contact.
+
+    ============================ =========== =====================================================================
+    Parameter                    Unit        Description
+    ============================ =========== =====================================================================
+    ``TemporalFeatures``
+    ``stride_time`` *            s           Time between two consecutive ICs of the same foot
+    ``swing_time`` *             s           Time from TC to the next IC
+    ``stance_time`` *            s           ``stride_time - swing_time``
+    ``SpatialFeatures``
+    ``stride_length`` *          m           Distance in the floor plane between start and end of the stride
+    ``gait_velocity`` *          m/s         ``stride_length / stride_time``
+    ``cadence``                  strides/min ``60 * gait_velocity / stride_length`` (strides, not steps)
+    ``arc_length`` *             m           Length of the path of the foot
+    ``ic_angle``, ``tc_angle`` * deg         Angle between foot and floor at IC and TC, positive if the toe is up
+    ``turning_angle`` *          deg         Rotation of the foot around the vertical axis, positive to the left
+    ``max_orientation_change`` * deg         Maximum change of the foot angle in the sagittal plane
+    ``max_sensor_lift`` *        m           Maximum height of the foot segment relative to the start of the stride
+    ``max_lateral_excursion`` *  m           Maximum lateral distance to the line from start to end of the stride
+    ``max/min_knee_flexion``     deg         Maximum and minimum ``z`` angle of the knee of the same side
+    ``max/min_arm_flexion``      deg         Maximum and minimum ``z`` angle of the elbow of the same side
+    ============================ =========== =====================================================================
+
+    The units require positions in meters and joint angles in degrees, as in Xsens data.
     """
 
     turning_threshold_deg: float
@@ -98,7 +129,8 @@ class StrideDetection(_AlgorithmWithResults):
             Xsens data with the columns ``mvnx_segment`` (segments ``LeftFoot``, ``RightFoot``, ``Pelvis``;
             channels ``pos``, ``vel``, ``ori``) and ``mvnx_joint`` (knee and elbow angles). The index must be strictly
             increasing time in seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
-            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not modified.
+            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not
+            modified.
         sampling_rate_hz : float
             Sampling rate of ``data`` in Hz.
 
@@ -366,7 +398,7 @@ def _convert_position_and_orientation(
     min_vel_event_list : :class:`~pandas.DataFrame`
         dataframe with segmented steps, according to gaitmap definition
     sequence_list : :class:`~pandas.DataFrame`
-        Walking bouts. Unused (as on main); kept to leave the signature unchanged.
+        Walking bouts. Unused; kept to leave the signature unchanged.
     quaternion_order : {"xyzw", "wxyz"}
         Order of unnamed orientation columns.
 

@@ -31,6 +31,21 @@ class PsdFeatureExtraction(BaseAlgorithm):
     ----------
     output_ : pd.DataFrame
         Column ``data`` indexed by ``channel`` and ``feature``.
+
+    Notes
+    -----
+    Features of every channel (with the PSD in ``unit**2/Hz``):
+
+    - ``total_power`` (``unit**2``): integral of the PSD.
+    - ``mean_frequency`` (Hz): mean of the frequencies weighted by the PSD.
+    - ``median_frequency`` and ``f50`` (Hz): 50 % of the power is below this frequency (identical values).
+    - ``f25``, ``f75`` (Hz): 25 % and 75 % of the power are below this frequency.
+    - ``mode_frequency`` (Hz): frequency with the largest PSD value.
+    - ``bandwidth_95`` (Hz): distance between the frequencies below which 2.5 % and 97.5 % of the power lie.
+    - ``spectral_skewness``: ``m3 / m2**1.5`` with the raw (not central) spectral moments ``m2`` and ``m3``, i.e. not
+      the usual skewness. It is not normalized to the power.
+
+    If a PSD contains NaN, all features are NaN. If it is 0 everywhere, ``total_power`` is 0 and all others are NaN.
     """
 
     @staticmethod
@@ -45,8 +60,7 @@ class PsdFeatureExtraction(BaseAlgorithm):
         ):
             raise ValueError("PSD requires at least two nonnegative, uniformly spaced increasing frequencies")
         if not np.isfinite(power).all():
-            # A PSD derived from NaN data has no defined features. Main returned 0.0 Hz for the quantile features and
-            # silently dropped total_power/mean_frequency/spectral_skewness (via stack()); all nine are NaN here.
+            # A PSD derived from NaN data has no defined features. Never return 0.0 Hz for the quantile features.
             return dict.fromkeys(_FEATURES, np.nan)
         if (power < 0).any():
             raise ValueError("PSD values must be nonnegative")
@@ -94,8 +108,7 @@ class PsdFeatureExtraction(BaseAlgorithm):
         ------
         ValueError
             If the data are not a frame with unique channels, the frequency grid is not uniform, or a PSD value is
-            negative. A PSD containing NaN yields NaN for all nine features (main returned
-            0.0 Hz placeholders and only six rows).
+            negative.
         """
         self._clear_results()
         if not isinstance(data, pd.DataFrame) or data.shape[1] == 0 or not data.columns.is_unique:
