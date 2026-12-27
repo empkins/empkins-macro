@@ -213,6 +213,45 @@ instead of `n / fs`). For 60-Hz data (Xsens) only the half-open ends remain: eac
 (about 17 ms), so `ratio_percent`, `max/mean_duration_sec` increase slightly, `count_per_min` is unchanged, and
 `static_periods` over several body parts additionally gains the previously lost sample per event.
 
+### ⚠️ Result correction: rotary spectral analysis and spectral skewness (closes #6)
+
+**All features computed with `RotarySpectralAnalysis` and all values of `spectral_skewness` must be recomputed.**
+
+`RotarySpectralAnalysis` now follows the published method for COP data (Agostini et al., 2013,
+https://doi.org/10.1123/mcj.17.4.355):
+
+- **Filter:** band-pass of 0.05-10 Hz. Before, a 0.5 Hz low-pass was followed by a 0.5-20 Hz band-pass. Together, they
+  only let through a narrow band around 0.5 Hz (about 6 % of the power at 0.5 Hz, less than 0.1 % below 0.3 Hz and above
+  0.8 Hz), so the frequency features described the filter and not the sway.
+- **Spectrum:** Welch's method with segments of 10 s and 50 % overlap (`segment_length_sec`) instead of a single
+  periodogram. The frequencies are multiples of 0.01 Hz (`frequency_step_hz`) for every recording duration. Differences
+  to the paper: Hann instead of Gaussian window, and a filter at 10 Hz instead of downsampling to 20 Hz.
+- **Scaling:** power per Hz (`normalization="density"`), i.e. `total_power` of both directions adds up to the variance
+  of x plus y. The former values are larger by the factor `sampling_rate_hz**2 / 4`.
+- The directions of `PSD_CW` and `PSD_CCW` are unchanged and now documented: counterclockwise is from the positive x
+  axis to the positive y axis.
+- The parameters are keyword-only. Cutoff frequencies that are not below half the sampling rate raise a `ValueError`
+  that names the parameter; with the defaults, the sampling rate has to be above 20 Hz.
+
+The former results can be reproduced with `RotarySpectralAnalysis(lowpass_cutoff_hz=0.5, bandpass_cutoff_hz=(0.5, 20),
+segment_length_sec=None, normalization="legacy")`. These settings should not be used for new analyses.
+
+`spectral_skewness` of `PsdFeatureExtraction` is now the standardized skewness (third central moment divided by the
+second central moment to the power of 1.5). Before, the moments were neither centered nor divided by the total power.
+Therefore, the value was positive even for left-skewed spectra, and it depended on the unit and the sway amplitude (COP
+in mm instead of cm: a tenth of the value). It is `NaN` if all power is at a single frequency.
+
+Example (120 s at 100 Hz; counterclockwise rotations with 16 mm² at 0.2 Hz and 1 mm² at 1 Hz, clockwise rotation with
+4 mm² at 0.4 Hz; before → after):
+
+| Feature | Clockwise | Counterclockwise | True value (CW / CCW) |
+| --- | --- | --- | --- |
+| `total_power` | 134.9 → 4.14 mm² | 0.33 → 17.5 mm² | 4 / 17 mm² |
+| `mean_frequency` | 0.404 → 0.389 Hz | 0.818 → 0.243 Hz | 0.4 / 0.247 Hz |
+| `median_frequency` | 0.40 → 0.40 Hz | 0.51 → 0.20 Hz | 0.4 / 0.2 Hz |
+| `mode_frequency` | 0.40 → 0.40 Hz | 1.00 → 0.20 Hz | 0.4 / 0.2 Hz |
+| `spectral_skewness` | 0.47 → -1.91 | 21.97 → 3.29 | - / 3.75 |
+
 ### ⚠️ Result correction: NaN and constant-zero signals in `below_threshold` and `euclidean_distance` (closes #3)
 
 **Features of recordings with NaN or constant-zero signals must be recomputed.** Recordings without them are unchanged
@@ -349,10 +388,7 @@ New options (defaults reproduce the previous behavior):
 - `nan_policy="drop" | "raise"` on the COP classes (default `"drop"`: NaN rows are removed). `CopPathZeroCrossings` and
   `CopBackwardsLeaning` are new and default to `"raise"`. `RotarySpectralAnalysis` has
   `nan_policy="propagate" | "raise"` (default `"propagate"`: NaN input gives a NaN spectrum).
-- `RotarySpectralAnalysis`: `lowpass_cutoff_hz=None` / `bandpass_cutoff_hz=None` skip a filter,
-  `normalization="density"` returns a one-sided PSD (Parseval-consistent). The default `normalization="legacy"` and the
-  filter cascade are unchanged; whether the cascade is appropriate remains open
-  ([#6](https://github.com/empkins/empkins-macro/issues/6)).
+- `RotarySpectralAnalysis`: see "rotary spectral analysis and spectral skewness" above for the new method and defaults.
 - `PsdFeatureExtraction.apply` accepts several channels (`output_` indexed by `channel`, `feature`).
 - `ButterworthFilter.apply(data, sampling_rate_hz=...)` overrides `fs`.
 - Elapsed time of the `window` baseline of `CopPathZeroCrossings`/`CopBackwardsLeaning` (`reset_origin=True`) is taken
@@ -388,5 +424,5 @@ recomputed; do not mix them with stored values:**
   `UserWarning`; `overlap_percent=1` raised before and now means 1 %.
 
 Unchanged, verified against main 271fbd5 (`tests/test_cop_parity.py`, reference `tests/data/cop_main_reference.json`):
-sample-wise distances and total path lengths (with and without NaN rows), RSA on the wide Zebris frame and PSD features
-agree to 1e-10 relative tolerance or better. Windowed path lengths agree after subtracting the boundary step.
+sample-wise distances and total path lengths (with and without NaN rows), RSA on the wide Zebris frame (only with the
+former settings, see above) and PSD features except `spectral_skewness` agree to 1e-10 relative tolerance or better. Windowed path lengths agree after subtracting the boundary step.
