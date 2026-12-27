@@ -16,6 +16,11 @@ from empkins_macro.feature_extraction.temporal_change._temporal_change import (
 from tests.data.make_temporal_change_reference import FEATURES, WINDOW_COUNTS, make_windows
 
 
+def _former_function(*args, **kwargs) -> pd.DataFrame:
+    with pytest.warns(DeprecationWarning, match="TemporalChangeFeatures"):
+        return extract_temporal_features(*args, **kwargs)
+
+
 def _rows(*coefs: tuple[float, ...], n: int = 10) -> pd.DataFrame:
     """One row per coefficient tuple (ascending order, c0 first), evaluated at x = 0..n-1."""
     x = np.arange(n)
@@ -77,7 +82,7 @@ def test_extract_temporal_features_long_format():
     x = np.arange(10)
     index = pd.MultiIndex.from_product([["s1"], x], names=["participant", "window_count"])
     data = pd.DataFrame({"value": 2.0 + 3.0 * x}, index=index)
-    out = extract_temporal_features(data, ["linefit_1d"])
+    out = _former_function(data, ["linefit_1d"])
     values = out["data"]
     a1 = values[values.index.get_level_values("temporal_change") == "linefit_a1"]
     a0 = values[values.index.get_level_values("temporal_change") == "linefit_a0"]
@@ -125,7 +130,7 @@ def test_same_results_as_former_function(n_windows):
     features = TemporalChangeFeatures(FEATURES).extract(data).features_
     # values, index and order; the former function dropped results that are NaN
     pd.testing.assert_frame_equal(features.dropna(), reference, rtol=1e-9, atol=1e-9)
-    pd.testing.assert_frame_equal(extract_temporal_features(data, FEATURES), reference, rtol=1e-9, atol=1e-9)
+    pd.testing.assert_frame_equal(_former_function(data, FEATURES), reference, rtol=1e-9, atol=1e-9)
 
 
 def test_class_keeps_nan_results():
@@ -138,7 +143,7 @@ def test_class_keeps_nan_results():
         ("gap", "linefit_a1"),
         ("zero", "percent_dec"),
     ]
-    dropped = extract_temporal_features(data, ["linefit_1d", "max_min", "percent_decrease"])["data"]
+    dropped = _former_function(data, ["linefit_1d", "max_min", "percent_decrease"])["data"]
     pd.testing.assert_series_equal(dropped, features.dropna())
 
 
@@ -160,9 +165,20 @@ def test_windows_are_sorted(order):
     data = pd.concat(windows, names=["window_count"])
     for features in (
         TemporalChangeFeatures(["linefit_1d"]).extract(data).features_,
-        extract_temporal_features(data, ["linefit_1d"]),
+        _former_function(data, ["linefit_1d"]),
     ):
         np.testing.assert_allclose(features["data"], [2, 3])
+
+
+def test_former_function_is_deprecated():
+    data = _series({"mean": [1, 2, 6], "zero": [0, 0, 0]}, "window_index")
+    names = ["percent_decrease", "linefit_1d"]
+    with pytest.warns(DeprecationWarning, match="extract_temporal_features") as record:
+        former = extract_temporal_features(data, names, "window_index")
+    assert [warning.filename for warning in record] == [__file__]  # points to the caller
+    # the replacement named in the changelog
+    replacement = TemporalChangeFeatures(names, window_level="window_index").extract(data).features_.dropna()
+    pd.testing.assert_frame_equal(former, replacement)
 
 
 def test_window_level():

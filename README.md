@@ -98,8 +98,9 @@ changes = TemporalChangeFeatures(["linefit_1d", "diff_head_tail"]).extract(featu
 ```
 
 `linefit_a0` is the intercept and `linefit_a1` the slope per window. The docstring of `TemporalChangeFeatures` describes
-all available features. If the index level with the windows has another name, set it with `window_level`. The function
-`extract_temporal_features(features, ["linefit_1d", "diff_head_tail"])` is a shortcut that drops NaN results.
+all available features. If the index level with the windows has another name, set it with `window_level`. Results that
+cannot be computed are NaN. The class replaces the function `extract_temporal_features`, which is deprecated and drops
+them; use `.features_.dropna()` for the same output.
 
 ## Gait and Timed-Up-and-Go (TUG)
 

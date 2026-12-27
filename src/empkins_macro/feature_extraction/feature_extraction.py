@@ -1,5 +1,6 @@
 """Functions to extract gait, TUG and temporal-change features and to post-process extracted features."""
 
+import warnings
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -149,8 +150,10 @@ def extract_temporal_features(
 ) -> pd.DataFrame:
     """Describe how features change over consecutive windows.
 
-    Shortcut for :class:`~empkins_macro.feature_extraction.TemporalChangeFeatures`, which describes all features. In
-    contrast to the class, results that are NaN are dropped.
+    .. deprecated:: Unreleased
+        Use :class:`~empkins_macro.feature_extraction.TemporalChangeFeatures` instead, which describes all features:
+        ``TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_.dropna()``. The class
+        keeps results that are NaN, ``dropna()`` removes them like this function does.
 
     Parameters
     ----------
@@ -186,6 +189,13 @@ def extract_temporal_features(
            percent_dec      0.75
 
     """
+    warnings.warn(
+        "`extract_temporal_features` is deprecated and will be removed in a future version. Use "
+        "`TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_` instead. The class keeps "
+        "results that are NaN, add `.dropna()` to remove them as before.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     if isinstance(data, pd.Series):
         data = data.to_frame("data")
     return TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_.dropna()

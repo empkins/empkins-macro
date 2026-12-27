@@ -120,7 +120,7 @@ changes).
 
 ### Changed: `extract_temporal_features`
 
-The function remains available as a shortcut for `TemporalChangeFeatures`. Its values, index and row order are the same
+The function is deprecated (see "Deprecated") and now calls `TemporalChangeFeatures`. Its values, index and row order are the same
 as before (pinned by a reference generated with the old function), including that NaN results are dropped, except for
 the corrections in "Result correction: infinite values and window order". Invalid input raises a `ValueError` or
 `TypeError` that describes the problem:
@@ -230,6 +230,10 @@ The gait and TUG change does not affect COP results. For their changes see the p
 
 ### Deprecated
 
+- `extract_temporal_features` emits a `DeprecationWarning` and will be removed in a future version. Migration: replace
+  `extract_temporal_features(data, feature_list, index_name)` by
+  `TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_.dropna()`. Without `dropna()`,
+  results that cannot be computed are kept as NaN.
 - `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` no longer require an index level
   called `subject`. `subject` is still used if there is no level `participant` and `participant_level` is not set, but
   it emits a `DeprecationWarning`. Migration: rename the level to `participant` or pass `participant_level="subject"`.
