@@ -88,6 +88,9 @@ other changes).
     features give results. A `ValueError` is raised only if nothing can be computed.
 - `BaseMotionFeature`: base class for own motion features.
 - New dependency: `pyyaml>=6.0`.
+- `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` (`min_max`, `diff_head_tail`,
+  `average_decrease`, `percent_decrease`, `approximation_2d`, `slope`) have a new optional parameter
+  `participant_level`: the name of the index level with the participant IDs. Default: `participant`.
 
 ### ⚠️ Gait and TUG: tpcp actions (breaking API)
 
@@ -169,6 +172,13 @@ Fixed:
   (before: a mis-indexed `data["T8"]["vel"]["z"]`; the feature name is now `torso_bounce`, not `abs_max`).
 
 Not changed: all COP code, tests and results (`path_length_mm`, `cop_main_reference.json`).
+
+### Deprecated
+
+- `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` no longer require an index level
+  called `subject`. `subject` is still used if there is no level `participant` and `participant_level` is not set, but
+  it emits a `DeprecationWarning`. Migration: rename the level to `participant` or pass `participant_level="subject"`.
+  The numerical results do not change.
 
 ### ⚠️ Numerical change: event durations and sampling rate (closes #2)
 
