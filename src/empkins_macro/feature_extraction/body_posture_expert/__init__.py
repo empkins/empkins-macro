@@ -1,3 +1,5 @@
+"""Expert features of body posture and movement as tpcp algorithms."""
+
 from empkins_macro.feature_extraction.body_posture_expert._absolute_movement import AbsoluteMovement
 from empkins_macro.feature_extraction.body_posture_expert._base import BaseMotionFeature
 from empkins_macro.feature_extraction.body_posture_expert._below_threshold import BelowThreshold

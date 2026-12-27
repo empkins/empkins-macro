@@ -1,3 +1,5 @@
+"""Functions to extract gait, TUG and temporal-change features and to post-process extracted features."""
+
 from collections.abc import Sequence
 from inspect import getmembers, isfunction
 from typing import TYPE_CHECKING, Any
@@ -57,7 +59,8 @@ def extract_spatio_temporal_features(
     feature_dict : dict, optional
         Name of a generic feature (see :class:`~empkins_macro.feature_extraction.GenericFeatures`) -> parameter dict (or
         list of parameter dicts) with the keys ``data_format`` (``"gait_features"``) and ``param_dict`` (gait parameter
-        -> ``["TemporalFeatures"]`` or ``["SpatialFeatures"]``). Defaults to the mean of all gait parameters.
+        -> ``["TemporalFeatures"]`` or ``["SpatialFeatures"]``). Defaults to the mean of all gait parameters except
+        ``max_orientation_change``. The parameters and their units are listed in the notes of ``StrideDetection``.
     sampling_rate_hz : float
         Sampling rate of ``data`` in Hz (required, no default). A ``UserWarning`` is issued if the sample
         spacing of the time index (median and mean) deviates by more than 1 % from it.
@@ -126,7 +129,8 @@ def extract_tug_features(data: pd.DataFrame, *, sampling_rate_hz: float) -> pd.D
     Returns
     -------
     :class:`~pandas.DataFrame`
-        Column ``data`` indexed by ``features``.
+        Column ``data`` indexed by ``features``. The features and their units are listed in the notes of
+        :class:`~empkins_macro.feature_extraction.tug.TUG`.
 
     Raises
     ------
@@ -143,6 +147,44 @@ def extract_temporal_features(
     feature_list: Sequence[str],
     index_name: str | None = "window_count",
 ) -> pd.DataFrame:
+    """Describe how features change over consecutive windows.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Features in long format with the single column ``data``. One index level numbers the windows, all other levels
+        identify the feature (and, e.g., the participant and condition).
+    feature_list : list of str
+        Names of the functions in :mod:`empkins_macro.feature_extraction.temporal_change`: ``"max_min"``,
+        ``"diff_head_tail"``, ``"average_decrease"``, ``"percent_decrease"``, ``"linefit_1d"``, ``"linefit_1d_half"``,
+        ``"polyfit_2d"``, ``"polyfit_2d_half"``. The functions describe the definitions and the order of the
+        coefficients.
+    index_name : str, optional
+        Name of the index level with the windows. The windows are sorted by this level. Default: ``"window_count"``
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        The column ``data``. The level ``index_name`` is replaced by the last index level ``temporal_change`` with the
+        names of the results, e.g. ``linefit_a0``, ``linefit_a1`` or ``average_dec``.
+
+    Raises
+    ------
+    AssertionError
+        If a name in ``feature_list`` is unknown.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> index = pd.MultiIndex.from_product([["mean"], range(4)], names=["metric", "window_count"])
+    >>> features = pd.DataFrame({"data": [4.0, 3.0, 2.0, 1.0]}, index=index)
+    >>> extract_temporal_features(features, ["max_min", "percent_decrease"])  # doctest: +NORMALIZE_WHITESPACE
+                            data
+    metric temporal_change
+    mean   max_min          3.00
+           percent_dec      0.75
+
+    """
     import empkins_macro.feature_extraction.temporal_change as temporal
 
     data_wide = data.unstack(index_name)
@@ -162,17 +204,20 @@ def extract_temporal_features(
 
 
 def clean_features(data: pd.DataFrame) -> pd.DataFrame:
-    """Clean extracted features and drop features that did not produce any output (i.e., NaN output).
+    """Drop features that are missing (NaN or no row) in at least one condition.
+
+    Features can be NaN for a valid recording, e.g. the durations of ``static_periods`` if no period was detected. Such
+    a feature is removed for all conditions, but only for this combination of the other index levels (e.g. participant).
 
     Parameters
     ----------
     data : :class:`~pandas.DataFrame`
-        dataframe with extracted features
+        dataframe with extracted features and the index level ``condition``
 
     Returns
     -------
     :class:`~pandas.DataFrame`
-        dataframe with extracted features and dropped NaN values
+        features that are available in all conditions, with a sorted index
 
     """
     index_order = data.index.names
@@ -222,6 +267,25 @@ def relative_to_baseline(
 
 
 def condition_difference(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute the difference between two conditions for every feature.
+
+    The conditions are sorted by name, and the first one is subtracted from the second one: ``control`` and ``stress``
+    give ``stress - control``. The order of the rows has no influence, but the names of the conditions determine the
+    sign.
+
+    Parameters
+    ----------
+    df : :class:`~pandas.DataFrame`
+        Features with the index level ``condition`` and at least two further index levels. It should contain exactly two
+        conditions: with more, the result has one column for every pair of neighboring conditions, and all these columns
+        have the same name.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        Differences without the index level ``condition``.
+
+    """
     df = df.unstack("condition")
     index_order = df.index.names
 

@@ -1,3 +1,5 @@
+"""Calculators of the generic features for the data of one body part and channel."""
+
 from collections.abc import Sequence
 
 import numpy as np
@@ -9,6 +11,19 @@ from tsfresh.feature_extraction.feature_calculators import number_crossing_m
 
 
 def norm(data: pd.DataFrame) -> pd.DataFrame:
+    """Compute the Euclidean norm over all axes for every sample.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        One column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.DataFrame`
+        The column ``"norm"`` with the index of ``data``. A sample with NaN in any axis has the norm NaN.
+
+    """
     out = np.linalg.norm(data, axis=1)
     return pd.DataFrame(out, columns=["norm"], index=data.index)
 
@@ -52,78 +67,253 @@ def euclidean_distance(
 
 
 def max_val(data: pd.DataFrame) -> pd.Series:
+    """Compute the maximum of every axis.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis. NaN samples are ignored.
+
+    """
     out = pd.Series(np.max(data, axis=0))
     out.index = data.columns.get_level_values("axis")
     return out
 
 
 def max_val_norm(data: pd.DataFrame) -> pd.Series:
+    """Compute the maximum of the Euclidean norm over all axes.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``. NaN if any axis of any sample is NaN.
+
+    """
     norm = np.linalg.norm(data, axis=1)
     out = np.max(norm, axis=0)
     return pd.Series([out], index=pd.Index(["norm"]))
 
 
 def abs_max(data: pd.DataFrame) -> pd.Series:
+    """Compute the maximum of the absolute values of every axis.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis. NaN samples are ignored.
+
+    """
     out = pd.Series(np.max(np.abs(data), axis=0))
     out.index = data.columns.get_level_values("axis")
     return out
 
 
 def abs_max_norm(data: pd.DataFrame) -> pd.Series:
+    """Compute the maximum of the Euclidean norm; identical to :func:`max_val_norm`, as a norm is never negative.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``. NaN if any axis of any sample is NaN.
+
+    """
     norm = np.linalg.norm(data, axis=1)
     out = np.max(np.abs(norm), axis=0)
     return pd.Series([out], index=pd.Index(["norm"]))
 
 
 def std(data: pd.DataFrame) -> pd.Series:
+    """Compute the population standard deviation (``ddof=0``) of every axis.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis. NaN samples are ignored.
+
+    """
     out = pd.Series(np.nanstd(data, axis=0))
     out.index = data.columns.get_level_values("axis")
     return out
 
 
 def std_norm(data: pd.DataFrame) -> pd.Series:
+    """Compute the population standard deviation (``ddof=0``) of the Euclidean norm over all axes.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``. Samples with NaN in any axis are ignored.
+
+    """
     norm = np.linalg.norm(data, axis=1)
     out = np.nanstd(norm, axis=0)
     return pd.Series([out], index=pd.Index(["norm"]))
 
 
 def mean(data: pd.DataFrame) -> pd.Series:
+    """Compute the mean of every axis.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis. NaN samples are ignored.
+
+    """
     out = pd.Series(np.nanmean(data, axis=0))
     out.index = data.columns.get_level_values("axis")
     return out
 
 
 def mean_norm(data: pd.DataFrame) -> pd.Series:
+    """Compute the mean of the Euclidean norm over all axes.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``. Samples with NaN in any axis are ignored.
+
+    """
     norm = np.linalg.norm(data, axis=1)
     out = np.nanmean(norm, axis=0)
     return pd.Series([out], index=pd.Index(["norm"]))
 
 
 def mean_abs(data: pd.DataFrame) -> pd.Series:
+    """Compute the mean of the absolute values of every axis.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis. NaN samples are ignored.
+
+    """
     out = pd.Series(np.nanmean(np.abs(data), axis=0))
     out.index = data.columns.get_level_values("axis")
     return out
 
 
 def cov(data: pd.DataFrame) -> pd.Series:
+    """Compute the coefficient of variation (population standard deviation divided by the mean) of every axis.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis. It has the sign of the mean and is not finite if the mean is 0. NaN samples are
+        ignored.
+
+    """
     out = np.std(data, axis=0) / np.nanmean(data, axis=0)
     out.index = data.columns.get_level_values("axis")
     return out
 
 
 def cov_norm(data: pd.DataFrame) -> pd.Series:
+    """Compute the coefficient of variation of the Euclidean norm over all axes.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``. NaN if the mean is 0 or any axis of any sample is NaN.
+
+    """
     norm = np.linalg.norm(data, axis=1)
     out = np.std(norm, axis=0) / np.nanmean(norm, axis=0) if np.nanmean(norm, axis=0) != 0 else np.nan
     return pd.Series([out], index=pd.Index(["norm"]))
 
 
 def entropy(data: pd.DataFrame) -> pd.Series:
+    """Compute the Shannon entropy (natural logarithm) of every axis.
+
+    The samples are scaled to 0...1 and divided by their sum, i.e. the samples themselves are used as probabilities. It
+    is not the entropy of the distribution (histogram) of the values and depends on the number of samples.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis. NaN if the axis is constant or contains NaN.
+
+    """
     out = minmax_scale(data, axis=0)
     out = stats.entropy(out, axis=0) if np.nansum(out) != 0 else np.nan
     return pd.Series(out, index=data.columns.get_level_values(level=-1))
 
 
 def entropy_norm(data: pd.DataFrame) -> pd.Series:
+    """Compute the Shannon entropy (natural logarithm) of the Euclidean norm over all axes.
+
+    The norm is scaled as in :func:`entropy`. Samples with NaN in any axis are removed first.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``. NaN if the norm is constant.
+
+    """
     norm = np.linalg.norm(
         data.dropna(), axis=1
     )  # TODO: is it okay to just drop nans when calculating entropy? I think it is.
@@ -133,17 +323,65 @@ def entropy_norm(data: pd.DataFrame) -> pd.Series:
 
 
 def zero_crossings(data: pd.DataFrame) -> pd.Series:
+    """Count how often every axis changes between positive and not positive values.
+
+    A NaN sample counts as not positive, so a gap within a positive section adds two crossings. Interpolate missing
+    samples first.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis.
+
+    """
     out = np.apply_along_axis(number_crossing_m, axis=0, arr=data, m=0)
     return pd.Series(out, index=data.columns.get_level_values(level=-1))
 
 
 def mean_crossings_norm(data: pd.DataFrame) -> pd.Series:
+    """Count how often the Euclidean norm over all axes crosses its mean.
+
+    A sample with NaN in any axis counts as not above the mean, so a gap within a section above the mean adds two
+    crossings. Interpolate missing samples first.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``.
+
+    """
     norm = np.linalg.norm(data, axis=1)
     out = number_crossing_m(norm, np.nanmean(norm, axis=0).squeeze())
     return pd.Series([out], index=pd.Index(["norm"]))
 
 
 def abs_energy(data: pd.DataFrame) -> pd.Series:
+    """Compute the sum of the squared values of every axis.
+
+    The sum is not normalized to the duration. Samples with NaN in any axis are removed for all axes, which reduces
+    the result.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        One value per axis.
+
+    """
     from tsfresh.feature_extraction.feature_calculators import abs_energy
 
     out = np.apply_along_axis(abs_energy, axis=0, arr=data.dropna())
@@ -151,6 +389,21 @@ def abs_energy(data: pd.DataFrame) -> pd.Series:
 
 
 def abs_energy_norm(data: pd.DataFrame) -> pd.Series:
+    """Compute the sum of the squared Euclidean norm, i.e. the sum of :func:`abs_energy` over all axes.
+
+    The sum is not normalized to the duration. Samples with NaN in any axis are removed, which reduces the result.
+
+    Parameters
+    ----------
+    data : :class:`~pandas.DataFrame`
+        Data of one body part and channel with one column per axis.
+
+    Returns
+    -------
+    :class:`~pandas.Series`
+        A single value indexed by ``"norm"``.
+
+    """
     from tsfresh.feature_extraction.feature_calculators import abs_energy
 
     norm = np.linalg.norm(data.dropna(), axis=1)

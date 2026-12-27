@@ -1,3 +1,5 @@
+"""Features that describe how a value changes over consecutive windows."""
+
 from empkins_macro.feature_extraction.temporal_change._temporal_change import (
     average_decrease,
     diff_head_tail,

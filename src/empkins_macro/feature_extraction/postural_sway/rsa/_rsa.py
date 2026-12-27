@@ -1,4 +1,5 @@
-# Module for rotary spectral analysis (RSA) of postural cop data.
+"""Rotary spectral analysis (RSA) of postural COP data."""
+
 import numpy as np
 import pandas as pd
 from scipy.signal import butter, sosfiltfilt
@@ -25,7 +26,9 @@ class RotarySpectralAnalysis(BaseAlgorithm):
         Cutoff of the first (low-pass) Butterworth filter in Hz; ``None`` skips this filter. Legacy default 0.5.
     bandpass_cutoff_hz : tuple of float, optional
         Band-pass cutoffs in Hz applied after the low-pass; ``None`` skips this filter. Legacy default (0.5, 20).
-        The legacy filter cascade is kept unchanged.
+        With the defaults, the low-pass and the band-pass leave almost no usable band. They are kept so that results
+        stay comparable; whether to change them is open, see `issue #6
+        <https://github.com/empkins/empkins-macro/issues/6>`_.
     filter_order : int
         Butterworth filter order.
     normalization : {"legacy", "density"}

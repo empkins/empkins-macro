@@ -1,14 +1,17 @@
+"""Metrics that describe one feature per participant.
+
+The functions expect a single feature in long format (column ``data``, one row per window in temporal order) and combine
+all rows of a participant. For wide data see :mod:`empkins_macro.feature_extraction.temporal_change`.
+"""
+
 import numpy as np
 import pandas as pd
 
 from empkins_macro.utils._participant_level import resolve_participant_level
 
-"""Module containing various functions that calculate metrics from feature data for a set of VPs.
-The functions are returning a dataframe with the calculated value for each VP."""
-
 
 def min_max(dataframe: pd.DataFrame, participant_level: str | None = None) -> pd.DataFrame:
-    """Calculate the difference of min and max values for each row in a dataframe.
+    """Calculate the maximum minus the minimum for every participant.
 
     Parameters
     ----------
@@ -34,12 +37,14 @@ def min_max(dataframe: pd.DataFrame, participant_level: str | None = None) -> pd
 
 
 def averages(series: pd.Series) -> pd.Series:
-    """Calculate the difference of the mean of the first and last values for each row in a dataframe."""
+    """Calculate the mean of the first 3 minus the mean of the last 3 values of ``series``."""
     return series.head(3).mean() - series.tail(3).mean()
 
 
 def diff_head_tail(dataframe: pd.DataFrame, participant_level: str | None = None) -> pd.DataFrame:
-    """Calculate the difference of the mean of the first and last values for each row in a dataframe.
+    """Calculate the mean of the first 3 minus the mean of the last 3 values for every participant.
+
+    Positive values are a decrease over time.
 
     Parameters
     ----------
@@ -63,7 +68,9 @@ def diff_head_tail(dataframe: pd.DataFrame, participant_level: str | None = None
 
 
 def average_decrease(dataframe: pd.DataFrame, participant_level: str | None = None) -> pd.DataFrame:
-    """Calculate the average decrease for each row in a dataframe.
+    """Calculate the mean difference between consecutive rows for every participant.
+
+    Despite the name, a decrease over time gives a negative value.
 
     Parameters
     ----------
@@ -84,8 +91,11 @@ def average_decrease(dataframe: pd.DataFrame, participant_level: str | None = No
     return av.to_frame(name="average_dec")
 
 
-def percent_decrease(dataframe: pd.DataFrame, participant_level: str | None = None) -> pd.Series:
-    """Calculate the average decrease/increase for each row in a dataframe as a percentage.
+def percent_decrease(dataframe: pd.DataFrame, participant_level: str | None = None) -> pd.DataFrame:
+    """Calculate the range relative to the maximum, ``(max - min) / max``, for every participant.
+
+    Despite the name, the result is a fraction (``0.75``, not 75 %) and does not depend on the order of the rows, i.e. a
+    decrease and an increase give the same value.
 
     Parameters
     ----------
@@ -112,7 +122,7 @@ def percent_decrease(dataframe: pd.DataFrame, participant_level: str | None = No
 
 
 def slp(series):
-    """Calculates slope of a straight line fitted to all points of the input series."""
+    """Return the slope of a straight line fitted to all points of ``series`` (per row)."""
     x = np.arange(series.shape[0])
     y = series
     s, i = np.polyfit(x, y, 1)
@@ -120,7 +130,7 @@ def slp(series):
 
 
 def intersct(series):
-    """Calculates intersect of a straight line fitted to all points of the input series."""
+    """Return the intercept of a straight line fitted to all points of ``series`` (value at the first row)."""
     x = np.arange(series.shape[0])
     y = series
     s, i = np.polyfit(x, y, 1)
@@ -128,7 +138,7 @@ def intersct(series):
 
 
 def coefficients_2d(series):
-    """Calculates the coefficients of a second order polynom fitted to all points of the input series."""
+    """Return the coefficients of a second-order polynomial fitted to ``series``, highest order first."""
     x = np.arange(series.shape[0])
     y = series
     c = np.polyfit(x, y, 2)
@@ -136,7 +146,10 @@ def coefficients_2d(series):
 
 
 def approximation_2d(dataframe: pd.DataFrame, participant_level: str | None = None):
-    """Calculates the coefficients of a second order polynom fitted to all points of the input dataframe.
+    """Fit a second-order polynomial to the rows of every participant.
+
+    The coefficients are in descending order, unlike ``a0``, ``a1``, ``a2`` of
+    :func:`empkins_macro.feature_extraction.temporal_change.polyfit_2d`.
 
     Parameters
     ----------
@@ -149,7 +162,8 @@ def approximation_2d(dataframe: pd.DataFrame, participant_level: str | None = No
     Returns
     -------
     :class:`~pandas.DataFrame`
-        metric per participant
+        the columns ``coeff1`` (``x**2``), ``coeff2`` (``x``) and ``coeff3`` (constant term), where ``x`` is the
+        position of the row (0, 1, 2, ...)
 
     """
     participant_level = resolve_participant_level(dataframe.index.names, participant_level)
@@ -162,7 +176,7 @@ def approximation_2d(dataframe: pd.DataFrame, participant_level: str | None = No
 def slope(
     dataframe: pd.DataFrame, half: bool = False, participant_level: str | None = None
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Calculate the slope for all points in a dataframe (with the option to only use the first half of the values).
+    """Fit a straight line to the rows of every participant (optionally only to the first half of the windows).
 
     Parameters
     ----------
