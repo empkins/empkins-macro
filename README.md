@@ -81,12 +81,12 @@ the remaining samples. Interpolate gaps first, or see the notes in the docstring
 ## Changes over time
 
 To describe how features change during a recording, compute them for consecutive windows and pass them to
-`extract_temporal_features`:
+`TemporalChangeFeatures`:
 
 ```python
 import pandas as pd
 
-from empkins_macro.feature_extraction import GenericFeatures, extract_temporal_features
+from empkins_macro.feature_extraction import GenericFeatures, TemporalChangeFeatures
 
 velocity = GenericFeatures(["mean_norm"], data_format="mvnx_segment", channels=["vel"], body_parts=["Head"])
 windows = {
@@ -94,15 +94,18 @@ windows = {
     for number, start in enumerate([0, 2, 4, 6])  # seconds
 }
 features = pd.concat(windows, names=["window_count"])
-changes = extract_temporal_features(features, ["linefit_1d", "diff_head_tail"])
+changes = TemporalChangeFeatures(["linefit_1d", "diff_head_tail"]).extract(features).features_
 ```
 
-`linefit_a0` is the intercept and `linefit_a1` the slope per window. The functions in
-`empkins_macro.feature_extraction.temporal_change` describe all available features.
+`linefit_a0` is the intercept and `linefit_a1` the slope per window. The docstring of `TemporalChangeFeatures` describes
+all available features. If the index level with the windows has another name, set it with `window_level`. Results that
+cannot be computed are NaN. The class replaces the function `extract_temporal_features`, which is deprecated and drops
+them; use `.features_.dropna()` for the same output.
 
 ## Gait and Timed-Up-and-Go (TUG)
 
-Requires the extra `gait` (see "Optional backends") and Xsens data. The sampling rate is always required.
+Requires Xsens data, and the extra `gait` for the gait parameters (see "Optional backends"). The sampling rate is always
+required.
 
 ```python
 from empkins_macro.feature_extraction import extract_spatio_temporal_features
@@ -120,9 +123,8 @@ tug.features_  # e.g. duration and time to stand up
 tug.start_, tug.end_
 ```
 
-The docstrings of `StrideDetection` and `TUG` list all parameters with their units. The order of the quaternion
-components in MVNX data is not verified yet ([#5](https://github.com/empkins/empkins-macro/issues/5)); it can be set
-with `quaternion_order`.
+The docstrings of `StrideDetection` and `TUG` list all parameters with their units. Orientations are read in the order of
+MVNX files (scalar first); for other data, name the columns `x`, `y`, `z`, `w` or set `quaternion_order`.
 
 ## Postural sway
 
@@ -257,7 +259,7 @@ empkins-io, run `uv lock --upgrade-package empkins-io`.
 
 ## Optional backends
 
-Install `empkins-macro[gait]` for gait and TUG analysis.
+Install `empkins-macro[gait]` for gait analysis (`StrideDetection`).
 
 ## Local development against sibling repositories
 

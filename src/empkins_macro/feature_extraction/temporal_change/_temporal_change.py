@@ -1,7 +1,7 @@
 """Features that describe how a value changes over consecutive windows.
 
 All functions expect wide data (one row per feature, one column per window in temporal order) and return one row per
-feature. :func:`~empkins_macro.feature_extraction.extract_temporal_features` applies them to data in long format.
+feature. :class:`~empkins_macro.feature_extraction.TemporalChangeFeatures` applies them to data in long format.
 """
 
 from collections.abc import Sequence
@@ -111,7 +111,8 @@ def polyfit_2d(data: pd.DataFrame):
     Returns
     -------
     :class:`~pandas.DataFrame`
-        The columns ``polyfit_2d_a0``, ``polyfit_2d_a1`` and ``polyfit_2d_a2``. Rows with NaN give NaN.
+        The columns ``polyfit_2d_a0``, ``polyfit_2d_a1`` and ``polyfit_2d_a2``. Rows with NaN or infinite
+        values give NaN.
 
     """
     return _slope_helper(data, degree=2, half=False)
@@ -132,7 +133,8 @@ def polyfit_2d_half(data: pd.DataFrame):
     Returns
     -------
     :class:`~pandas.DataFrame`
-        The columns ``polyfit_2d_a0_half``, ``polyfit_2d_a1_half`` and ``polyfit_2d_a2_half``. Rows with NaN give NaN.
+        The columns ``polyfit_2d_a0_half``, ``polyfit_2d_a1_half`` and ``polyfit_2d_a2_half``. Rows with NaN
+        or infinite values give NaN.
 
     """
     return _slope_helper(data, degree=2, half=True)
@@ -151,7 +153,8 @@ def linefit_1d(data: pd.DataFrame) -> pd.DataFrame:
     Returns
     -------
     :class:`~pandas.DataFrame`
-        The columns ``linefit_a0`` (intercept) and ``linefit_a1`` (slope per window). Rows with NaN give NaN.
+        The columns ``linefit_a0`` (intercept) and ``linefit_a1`` (slope per window). Rows with NaN or infinite
+        values give NaN.
 
     """
     return _slope_helper(data, degree=1, half=False)
@@ -172,7 +175,8 @@ def linefit_1d_half(data: pd.DataFrame) -> pd.DataFrame:
     Returns
     -------
     :class:`~pandas.DataFrame`
-        The columns ``linefit_a0_half`` (intercept) and ``linefit_a1_half`` (slope per window). Rows with NaN give NaN.
+        The columns ``linefit_a0_half`` (intercept) and ``linefit_a1_half`` (slope per window). Rows with NaN
+        or infinite values give NaN.
 
     """
     return _slope_helper(data, degree=1, half=True)
@@ -188,9 +192,13 @@ def _slope_helper(data: pd.DataFrame, degree: int | None = 1, half: bool | None 
     if half:
         n_windows = int(np.ceil(n_windows / 2))
 
-    data = data.iloc[:, :n_windows]
-    out = np.polynomial.polynomial.polyfit(x=np.arange(len(data.columns)), y=data.T, deg=degree)
-    out = pd.DataFrame(out.T, index=data.index)
+    values = data.iloc[:, :n_windows].to_numpy(dtype=float)
+    # All rows are fitted at once, so a single infinite value would make the coefficients of all rows NaN.
+    invalid = ~np.isfinite(values).all(axis=1)
+    values = np.where(invalid[:, np.newaxis], 0, values)
+    out = np.polynomial.polynomial.polyfit(x=np.arange(n_windows), y=values.T, deg=degree).T
+    out[invalid] = np.nan
+    out = pd.DataFrame(out, index=data.index)
     # `np.polynomial.polynomial.polyfit` returns the coefficients in ascending order (column N -> x**N)
     out.columns = [f"a{col}" for col in out.columns]
     out = out.add_prefix("linefit_") if degree == 1 else out.add_prefix(f"polyfit_{degree}d_")

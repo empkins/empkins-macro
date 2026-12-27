@@ -1,13 +1,14 @@
 """Functions to extract gait, TUG and temporal-change features and to post-process extracted features."""
 
+import warnings
 from collections.abc import Sequence
-from inspect import getmembers, isfunction
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
 from empkins_macro.feature_extraction._registry import GENERIC_FEATURES, calculate_generic
 from empkins_macro.feature_extraction._utils import _groups_from_param_dict
+from empkins_macro.feature_extraction.temporal_change import TemporalChangeFeatures
 
 from empkins_macro.utils._participant_level import resolve_participant_level
 
@@ -145,9 +146,14 @@ def extract_tug_features(data: pd.DataFrame, *, sampling_rate_hz: float) -> pd.D
 def extract_temporal_features(
     data: pd.DataFrame,
     feature_list: Sequence[str],
-    index_name: str | None = "window_count",
+    index_name: str = "window_count",
 ) -> pd.DataFrame:
     """Describe how features change over consecutive windows.
+
+    .. deprecated:: Unreleased
+        Use :class:`~empkins_macro.feature_extraction.TemporalChangeFeatures` instead, which describes all features:
+        ``TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_.dropna()``. The class
+        keeps results that are NaN, ``dropna()`` removes them like this function does.
 
     Parameters
     ----------
@@ -155,10 +161,8 @@ def extract_temporal_features(
         Features in long format with the single column ``data``. One index level numbers the windows, all other levels
         identify the feature (and, e.g., the participant and condition).
     feature_list : list of str
-        Names of the functions in :mod:`empkins_macro.feature_extraction.temporal_change`: ``"max_min"``,
-        ``"diff_head_tail"``, ``"average_decrease"``, ``"percent_decrease"``, ``"linefit_1d"``, ``"linefit_1d_half"``,
-        ``"polyfit_2d"``, ``"polyfit_2d_half"``. The functions describe the definitions and the order of the
-        coefficients.
+        Names of the features: ``"max_min"``, ``"diff_head_tail"``, ``"average_decrease"``, ``"percent_decrease"``,
+        ``"linefit_1d"``, ``"linefit_1d_half"``, ``"polyfit_2d"``, ``"polyfit_2d_half"``.
     index_name : str, optional
         Name of the index level with the windows. The windows are sorted by this level. Default: ``"window_count"``
 
@@ -166,12 +170,12 @@ def extract_temporal_features(
     -------
     :class:`~pandas.DataFrame`
         The column ``data``. The level ``index_name`` is replaced by the last index level ``temporal_change`` with the
-        names of the results, e.g. ``linefit_a0``, ``linefit_a1`` or ``average_dec``.
+        names of the results, e.g. ``linefit_a0``, ``linefit_a1`` or ``average_dec``. Results that are NaN are missing.
 
     Raises
     ------
-    AssertionError
-        If a name in ``feature_list`` is unknown.
+    ValueError
+        If a name in ``feature_list`` is unknown or listed twice, or ``data`` do not have the expected format.
 
     Examples
     --------
@@ -185,22 +189,16 @@ def extract_temporal_features(
            percent_dec      0.75
 
     """
-    import empkins_macro.feature_extraction.temporal_change as temporal
-
-    data_wide = data.unstack(index_name)
-    feature_funcs = dict(getmembers(temporal, isfunction))
-    feature_funcs = {key: val for key, val in feature_funcs.items() if not str(key).startswith("_")}
-    result_list = []
-    for feature_name in feature_list:
-        assert feature_name in feature_funcs, f"Function {feature_name} not found!"
-        data_out = feature_funcs[feature_name](data=data_wide)
-        result_list.append(data_out)
-
-    result_data = pd.concat(result_list)
-    result_data = result_data.sort_index()
-    result_data.columns.name = "temporal_change"
-    result_data = result_data.stack("temporal_change").to_frame("data")
-    return result_data
+    warnings.warn(
+        "`extract_temporal_features` is deprecated and will be removed in a future version. Use "
+        "`TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_` instead. The class keeps "
+        "results that are NaN, add `.dropna()` to remove them as before.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    if isinstance(data, pd.Series):
+        data = data.to_frame("data")
+    return TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_.dropna()
 
 
 def clean_features(data: pd.DataFrame) -> pd.DataFrame:
