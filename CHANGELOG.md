@@ -22,6 +22,7 @@ must be recomputed as well.
 | `zero_crossings`, `mean_crossings_norm` | missing samples (NaN) | a gap added up to two crossings |
 | `fft_aggregated_norm_nan_safe` | only signals with infinite values | selection of the section |
 | all gait features | all Xsens (MVNX) recordings; `ic_angle`, `tc_angle` and `turning_angle` of every stride, the means of all others through turning strides | order of the quaternion components |
+| `swing_time`, `stance_time`, `tc_angle`, `ic_angle`; slightly also `stride_time`, `gait_velocity`, `cadence` | all Xsens (MVNX) recordings | initial and terminal contacts from the foot contacts |
 
 Not affected by corrections: all other generic features, `flexion`, `range_of_motion`, `absolute_movement`, COP
 sample-wise distances and total path length, rotary spectral analysis, and the metrics in `utils`. TUG features of MVNX
@@ -188,7 +189,7 @@ Result changes (verified against the old version, commit 271fbd5, on synthetic, 
   `start` and `end` of the new code are **identical to the old version (max. absolute and relative deviation 0.0)** for the
   single-bout (60 and 100 Hz), two-bout and two TUG cases (and, for the stride events, the 1.07 s case); see
   `tests/test_gait_tug_parity.py`.
-  Exceptions are the foot angles and turning strides, see the next section.
+  Exceptions are the foot angles, turning strides and contacts, see the next two sections.
 - Only deviation of the values: the `end` of the last of several walking bouts was `NaN` in the old version under pandas 2
   (`sequ.iloc[-1]["end"] = ...` is a no-op chained assignment). Now it is the end of the last stride (two-bout case,
   left/right: `NaN` -> 19.25 s / 18.75 s). `features_` does not depend on the bouts and is unaffected.
@@ -237,6 +238,28 @@ points upwards, as in gaitmap, so that the initial contact is still assigned to 
   them the old code swapped the initial and terminal contacts and inverted the TUG angles. Recompute the gait and TUG
   features in this case.
 - Unnamed columns with the scalar last now need `quaternion_order="xyzw"`.
+
+### ⚠️ Result correction: initial and terminal contacts in gait features
+
+`StrideDetection` used the peak of the distance between both feet as initial contact (IC) of the front foot and as terminal
+contact (TC) of the rear foot. In walking, however, both feet are on the floor at this time and the rear foot leaves it
+later. Swing and stance were therefore always about 50 % of the stride. IC and TC are now the changes of the foot contacts
+(heel or toe) that Xsens stores in the MVNX file. The peaks are only used to find the steps.
+
+| Synthetic example (stride 1 s, 60 % stance) | Before | Now |
+| --- | --- | --- |
+| `swing_time` / `stance_time` | 0.5 s / 0.5 s | 0.4 s / 0.6 s |
+| `tc_angle` (30° at the peak; sign see above) | -30° | -24.3° |
+
+- **The gait features of MVNX data must be recomputed.** `swing_time`, `stance_time` and `tc_angle` change most. In real
+  data the IC also moves by a few samples. This changes `ic_angle` by several degrees, because the foot rotates fast at
+  landing, and `stride_time`, `gait_velocity` and `cadence` slightly.
+- Start and end of the strides are unchanged, and so are all parameters that only depend on them (e.g. `stride_length`,
+  `turning_angle`, knee and arm flexion).
+- Contacts that are lost for a few samples during stance are ignored. Strides whose foot contact does not change before
+  and after the middle of the swing are dropped.
+- **Breaking:** the data must contain the columns `foot_contact` of the MVNX reader, otherwise a `ValueError` is raised.
+- TUG features are not affected.
 
 ### Dependencies
 

@@ -104,8 +104,8 @@ them; use `.features_.dropna()` for the same output.
 
 ## Gait and Timed-Up-and-Go (TUG)
 
-Requires Xsens data, and the extra `gait` for the gait parameters (see "Optional backends"). The sampling rate is always
-required.
+Requires Xsens data. The gait parameters also need the foot contacts of the MVNX file and the extra `gait` (see "Optional
+backends"). The sampling rate is always required.
 
 ```python
 from empkins_macro.feature_extraction import extract_spatio_temporal_features
