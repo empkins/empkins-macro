@@ -27,22 +27,28 @@ class PsdFeatureExtraction(BaseAlgorithm):
 
     The PSD is a frame with the frequency in Hz as (uniform, increasing) index and one column per channel. For the
     features except ``total_power`` and ``mode_frequency``, the PSD is treated as the distribution of the power over the
-    frequency:
-
-    - ``total_power``: integral of the PSD
-    - ``mean_frequency``: power-weighted mean of the frequency in Hz
-    - ``f25``, ``f50``, ``f75``: frequency below which 25 %, 50 % and 75 % of the power is located;
-      ``median_frequency`` is the same as ``f50``
-    - ``mode_frequency``: frequency with the highest power
-    - ``bandwidth_95``: width of the band that contains the central 95 % of the power (2.5 % to 97.5 %)
-    - ``spectral_skewness``: standardized skewness, i.e. the third central moment divided by the second central moment
-      to the power of 1.5. It has no unit and does not depend on the total power. It is 0 for a symmetric spectrum and
-      positive if the spectrum has a longer tail towards high frequencies. NaN if all power is at one frequency.
+    frequency.
 
     Attributes
     ----------
     output_ : pd.DataFrame
         Column ``data`` indexed by ``channel`` and ``feature``.
+
+    Notes
+    -----
+    Features of every channel (with the PSD in ``unit**2/Hz``):
+
+    - ``total_power`` (``unit**2``): integral of the PSD.
+    - ``mean_frequency`` (Hz): mean of the frequencies weighted by the PSD.
+    - ``median_frequency`` and ``f50`` (Hz): 50 % of the power is below this frequency (identical values).
+    - ``f25``, ``f75`` (Hz): 25 % and 75 % of the power are below this frequency.
+    - ``mode_frequency`` (Hz): frequency with the largest PSD value.
+    - ``bandwidth_95`` (Hz): distance between the frequencies below which 2.5 % and 97.5 % of the power lie.
+    - ``spectral_skewness`` (no unit): standardized skewness, i.e. the third central moment divided by the second central
+      moment to the power of 1.5. It does not depend on the total power. It is 0 for a symmetric spectrum and positive if
+      the spectrum has a longer tail towards high frequencies. NaN if all power is at one frequency.
+
+    If a PSD contains NaN, all features are NaN. If it is 0 everywhere, ``total_power`` is 0 and all others are NaN.
     """
 
     @staticmethod
@@ -57,8 +63,7 @@ class PsdFeatureExtraction(BaseAlgorithm):
         ):
             raise ValueError("PSD requires at least two nonnegative, uniformly spaced increasing frequencies")
         if not np.isfinite(power).all():
-            # A PSD derived from NaN data has no defined features. Main returned 0.0 Hz for the quantile features and
-            # silently dropped total_power/mean_frequency/spectral_skewness (via stack()); all nine are NaN here.
+            # A PSD derived from NaN data has no defined features. Never return 0.0 Hz for the quantile features.
             return dict.fromkeys(_FEATURES, np.nan)
         if (power < 0).any():
             raise ValueError("PSD values must be nonnegative")
@@ -111,8 +116,7 @@ class PsdFeatureExtraction(BaseAlgorithm):
         ------
         ValueError
             If the data are not a frame with unique channels, the frequency grid is not uniform, or a PSD value is
-            negative. A PSD containing NaN yields NaN for all nine features (main returned
-            0.0 Hz placeholders and only six rows).
+            negative.
         """
         self._clear_results()
         if not isinstance(data, pd.DataFrame) or data.shape[1] == 0 or not data.columns.is_unique:

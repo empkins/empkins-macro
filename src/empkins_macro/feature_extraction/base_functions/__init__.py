@@ -1,3 +1,5 @@
+"""Calculators of the generic features for the data of one body part and channel."""
+
 from empkins_macro.feature_extraction.base_functions._base_functions import (
     abs_energy,
     abs_energy_norm,

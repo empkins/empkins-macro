@@ -9,7 +9,7 @@ import pytest
 from tpcp import get_results
 
 from empkins_macro.feature_extraction import BaseAlgorithm, extract_spatio_temporal_features, extract_tug_features
-from empkins_macro.feature_extraction._orientation import as_xyzw
+from empkins_macro.feature_extraction._orientation import as_xyzw, x_axis_elevation_deg
 from empkins_macro.feature_extraction.body_posture_gait import torso_bounce
 from empkins_macro.feature_extraction.spatio_temporal import StrideDetection
 from empkins_macro.feature_extraction.spatio_temporal._gait import _cut_data
@@ -48,7 +48,7 @@ def test_gait_nonempty_executes_returns_self_and_preserves_input():
 
 
 def test_gait_results_use_trailing_underscore_and_parameters_are_untouched():
-    algo = StrideDetection(turning_threshold_deg=7.0, quaternion_order="xyzw")
+    algo = StrideDetection(turning_threshold_deg=7.0, quaternion_order="wxyz")
     params = algo.get_params()
     algo.extract(synthetic_motion(), sampling_rate_hz=60)
     assert algo.get_params() == params
@@ -179,7 +179,7 @@ def test_tug_results_and_parameters():
 def test_tug_missing_standing_transition_or_steps_fail_without_results():
     data = synthetic_motion()
     for part in ("LeftUpperLeg", "RightUpperLeg"):  # constant floor angle: no zero crossing
-        data[[("mvnx_segment", part, "ori", c) for c in ("q0", "q1", "q2", "q3")]] = [0, 0, 0, 1]
+        data[[("mvnx_segment", part, "ori", c) for c in ("q0", "q1", "q2", "q3")]] = [1, 0, 0, 0]
     algo = TUG()
     with pytest.raises(ValueError, match="Standing transition"):
         algo.extract(data, sampling_rate_hz=60)
@@ -235,25 +235,51 @@ def test_quaternion_order_and_named_axes():
     by_name = StrideDetection().extract(named, sampling_rate_hz=60).features_
     pd.testing.assert_frame_equal(first, by_name)
     assert StrideDetection().extract(shuffled, sampling_rate_hz=60).features_.shape == first.shape
-    # wxyz columns (w first) given positionally
-    wxyz = data.copy()
-    cols = [
-        ("mvnx_segment", part, "ori", q)
-        for part in ("LeftFoot", "RightFoot", "Pelvis")
-        for q in ("q0", "q1", "q2", "q3")
-    ]
+    # xyzw columns (w last) given positionally
+    xyzw = data.copy()
     for part in ("LeftFoot", "RightFoot", "Pelvis"):
         c = [("mvnx_segment", part, "ori", q) for q in ("q0", "q1", "q2", "q3")]
-        wxyz[c] = data[c].to_numpy()[:, [3, 0, 1, 2]]
-    assert cols
-    with_order = StrideDetection(quaternion_order="wxyz").extract(wxyz, sampling_rate_hz=60).features_
+        xyzw[c] = data[c].to_numpy()[:, [1, 2, 3, 0]]
+    with_order = StrideDetection(quaternion_order="xyzw").extract(xyzw, sampling_rate_hz=60).features_
     pd.testing.assert_frame_equal(first, with_order, check_exact=False, rtol=1e-12)
+
+
+def test_mvnx_orientations_are_scalar_first_by_default():
+    assert StrideDetection().quaternion_order == TUG().quaternion_order == "wxyz"
+    # identity (reference pose of every MVNX file), then toe up by 30 degrees and 90 degrees to the left
+    toe_up = [np.cos(np.pi / 12), 0, -np.sin(np.pi / 12), 0]
+    left = [np.sqrt(0.5), 0, 0, np.sqrt(0.5)]
+    frame = pd.DataFrame([[1, 0, 0, 0], toe_up, left], columns=["q0", "q1", "q2", "q3"], index=[0.0, 0.1, 0.2])
+    angle = x_axis_elevation_deg(frame)
+    np.testing.assert_allclose(angle, [0, 30, 0], atol=1e-12)
+    assert angle.index.equals(frame.index)
+
+
+@pytest.mark.parametrize("quat_axes", [("q0", "q1", "q2", "q3"), ("x", "y", "z", "w")])
+def test_initial_contact_belongs_to_the_front_foot_with_the_toe_up(quat_axes):
+    data = synthetic_motion(quat_axes=quat_axes)
+    algo = StrideDetection().extract(data, sampling_rate_hz=60)
+    x = {side: data["mvnx_segment", f"{side}Foot", "pos", "x"] for side in ("Left", "Right")}
+    for side, other in (("Left", "Right"), ("Right", "Left")):
+        events = algo.stride_events_[side.lower()]
+        assert (x[side].loc[events["ic"]] > x[other].loc[events["ic"]]).all()
+        assert (x[side].loc[events["tc"]] < x[other].loc[events["tc"]]).all()
+    spatial = algo.features_["gait_features", "SpatialFeatures"]
+    np.testing.assert_allclose(spatial["ic_angle", "0"], 30, atol=1e-6)
+    np.testing.assert_allclose(spatial["tc_angle", "0"], -30, atol=1e-6)
+
+
+def test_tug_angles_are_negative_if_the_person_leans_forward():
+    features = TUG(smoothing_window_samples=1).extract(synthetic_motion(), sampling_rate_hz=60).features_["data"]
+    for part in ("Head", "T8"):  # simulated: from 25 degrees forward to 5 degrees backward
+        assert features[f"{part}_min_angle"] == pytest.approx(-25)
+        assert features[f"{part}_mean_angle"] == pytest.approx(-10)
 
 
 def test_as_xyzw_validation():
     frame = pd.DataFrame([[0, 0, 0, 1.0]], columns=["q0", "q1", "q2", "q3"])
-    np.testing.assert_array_equal(as_xyzw(frame), [[0, 0, 0, 1.0]])
-    np.testing.assert_array_equal(as_xyzw(frame, "wxyz"), [[0, 0, 1.0, 0]])
+    np.testing.assert_array_equal(as_xyzw(frame), [[0, 0, 1.0, 0]])
+    np.testing.assert_array_equal(as_xyzw(frame, "xyzw"), [[0, 0, 0, 1.0]])
     named = pd.DataFrame([[1.0, 2.0, 3.0, 4.0]], columns=list("wzyx"))
     np.testing.assert_array_equal(as_xyzw(named), [[4.0, 3.0, 2.0, 1.0]])
     with pytest.raises(ValueError, match="four axes"):

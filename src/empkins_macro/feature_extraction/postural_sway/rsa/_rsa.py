@@ -1,4 +1,5 @@
-# Module for rotary spectral analysis (RSA) of postural cop data.
+"""Rotary spectral analysis (RSA) of postural COP data."""
+
 import warnings
 
 import numpy as np

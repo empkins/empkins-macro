@@ -75,6 +75,85 @@ for threshold in [1e-5, 1e-4, 1e-3]:
 results = pd.concat(results, names=["threshold"])
 ```
 
+Missing samples (NaN) are treated differently by the generic features: some of them become NaN, others are computed from
+the remaining samples. Interpolate gaps first, or see the notes in the docstring of `GenericFeatures`.
+
+## Changes over time
+
+To describe how features change during a recording, compute them for consecutive windows and pass them to
+`TemporalChangeFeatures`:
+
+```python
+import pandas as pd
+
+from empkins_macro.feature_extraction import GenericFeatures, TemporalChangeFeatures
+
+velocity = GenericFeatures(["mean_norm"], data_format="mvnx_segment", channels=["vel"], body_parts=["Head"])
+windows = {
+    number: velocity.clone().extract(data.loc[start : start + 2], system="xsens").features_
+    for number, start in enumerate([0, 2, 4, 6])  # seconds
+}
+features = pd.concat(windows, names=["window_count"])
+changes = TemporalChangeFeatures(["linefit_1d", "diff_head_tail"]).extract(features).features_
+```
+
+`linefit_a0` is the intercept and `linefit_a1` the slope per window. The docstring of `TemporalChangeFeatures` describes
+all available features. If the index level with the windows has another name, set it with `window_level`. Results that
+cannot be computed are NaN. The class replaces the function `extract_temporal_features`, which is deprecated and drops
+them; use `.features_.dropna()` for the same output.
+
+## Gait and Timed-Up-and-Go (TUG)
+
+Requires Xsens data, and the extra `gait` for the gait parameters (see "Optional backends"). The sampling rate is always
+required.
+
+```python
+from empkins_macro.feature_extraction import extract_spatio_temporal_features
+from empkins_macro.feature_extraction.spatio_temporal import StrideDetection
+from empkins_macro.feature_extraction.tug import TUG
+
+strides = StrideDetection(turning_threshold_deg=5).extract(data, sampling_rate_hz=60)
+strides.features_  # all gait parameters of every stride
+strides.stride_events_["left"]  # start, end, initial and terminal contact in seconds
+
+mean_features, strides = extract_spatio_temporal_features(data, sampling_rate_hz=60)  # mean over the strides
+
+tug = TUG().extract(data, sampling_rate_hz=60)
+tug.features_  # e.g. duration and time to stand up
+tug.start_, tug.end_
+```
+
+The docstrings of `StrideDetection` and `TUG` list all parameters with their units. Orientations are read in the order of
+MVNX files (scalar first); for other data, name the columns `x`, `y`, `z`, `w` or set `quaternion_order`.
+
+## Postural sway
+
+The algorithms for center of pressure (COP) data are configured in the constructor, `apply` returns the instance, and
+the result is in `output_`. `cop` is a data frame with the columns `x` and `y`:
+
+```python
+from empkins_macro.feature_extraction.postural_sway import SlidingWindowComputation
+from empkins_macro.feature_extraction.postural_sway.cop_path import CopPathLengthCalculation
+from empkins_macro.feature_extraction.postural_sway.frequency import PsdFeatureExtraction
+from empkins_macro.feature_extraction.postural_sway.rsa import RotarySpectralAnalysis
+from empkins_macro.feature_extraction.postural_sway.utils import ButterworthFilter
+
+lowpass = ButterworthFilter(N=5, Wn=10, btype="low", fs=60)
+filtered = lowpass.apply(cop).output_  # filter the whole recording before windowing to avoid edge effects
+path_length = CopPathLengthCalculation().apply(filtered).output_
+
+windowed = SlidingWindowComputation(algorithm=CopPathLengthCalculation(), window_size_sec=2, overlap_percent=50)
+path_length_windows = windowed.apply(filtered, sampling_rate_hz=60).output_
+
+spectrum = RotarySpectralAnalysis().apply(cop, sampling_rate_hz=60).output_
+spectral_features = PsdFeatureExtraction().apply(spectrum).output_
+```
+
+`CopPathZeroCrossings` and `CopBackwardsLeaning` are used in the same way; the latter expects only the sagittal axis
+(e.g. `cop[["y"]]`) and requires `sampling_rate_hz`. `RotarySpectralAnalysis` estimates the spectra of the clockwise and
+the counterclockwise component with Welch's method (segments of 10 s, 0.05-10 Hz); its docstring describes the method,
+the definition of the directions and how to reproduce old results.
+
 ## Migration from feature dictionaries
 
 `extract_generic_features`, `extract_expert_features` and the feature functions were removed. Every parameter dictionary
@@ -160,13 +239,17 @@ Notebook tools are separate: `uv sync --group notebooks`, followed by
 
 To add a dependency, use `uv add <package>`; after metadata changes run `uv lock`.
 
-## Result correction (see [CHANGELOG](CHANGELOG.md))
+## Result corrections
 
-The features `static_periods`, `below_threshold` and `euclidean_distance` no longer report "100 % of the recording" when nothing is
-detected (BioPsyKit < 0.15 bug); they return `count_per_min = 0`, `ratio_percent = 0` and NaN durations. Recompute
-features that were created with older versions. Event durations are now half-open and use the real sampling rate (the
-required argument `sampling_rate_hz` of `extract`, see CHANGELOG). Missing samples (NaN) no longer invalidate `below_threshold` and `euclidean_distance`; if the result is
-undefined (no valid sample, or a constant-zero signal in `below_threshold`), all features are NaN instead of 0 % or 100 %.
+**Several features give different values than in older versions and must be recomputed.** The most important ones:
+
+- `static_periods`, `below_threshold` and `euclidean_distance`: durations, count and ratio, for every recording. If no
+  period is detected, `count_per_min` and `ratio_percent` are 0 (before: 100 % of the recording) and the durations NaN.
+- `linefit_*` and `polyfit_2d_*`: the labels of the coefficients were swapped. The names are the same, but `linefit_a0`
+  is now the intercept and `linefit_a1` the slope. `diff_head_tail` includes the last window.
+- COP path length in sliding windows, in particular with `prepro_algo`, which had no effect before.
+
+The [CHANGELOG](CHANGELOG.md) starts with a table of all affected features and explains every correction.
 
 ## Dependencies
 
@@ -176,7 +259,7 @@ empkins-io, run `uv lock --upgrade-package empkins-io`.
 
 ## Optional backends
 
-Install `empkins-macro[gait]` for gait and TUG analysis.
+Install `empkins-macro[gait]` for gait analysis (`StrideDetection`).
 
 ## Local development against sibling repositories
 

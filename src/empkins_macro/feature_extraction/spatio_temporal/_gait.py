@@ -5,7 +5,7 @@ import pandas as pd
 
 try:
     from gaitmap.parameters import SpatialParameterCalculation, TemporalParameterCalculation
-    from gaitmap.utils.rotations import find_angle_between_orientations, find_unsigned_3d_angle
+    from gaitmap.utils.rotations import find_angle_between_orientations
 except ImportError as e:
     raise ImportError("gaitmap is not installed. Please install gaitmap manually!") from e
 
@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 from tpcp import make_action_safe
 from typing_extensions import Self
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
-from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw
+from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw, x_axis_elevation_deg
 from empkins_macro.feature_extraction._time_index import warn_if_index_gaps, warn_if_rate_mismatch
 
 
@@ -41,7 +41,7 @@ class StrideDetection(_AlgorithmWithResults):
         Minimum prominence (meters) of the foot-distance peaks.
     quaternion_order : {"xyzw", "wxyz"}
         Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3`` of the
-        MVNX reader). The legacy implementation interpreted them as ``xyzw``.
+        MVNX reader). MVNX files store the scalar first (``"wxyz"``).
 
     Attributes
     ----------
@@ -56,7 +56,37 @@ class StrideDetection(_AlgorithmWithResults):
         Start and end (seconds) of the walking bouts of each foot. Empty if no stride was found.
     features_ : pd.DataFrame
         Gait parameters per stride (index ``side``, ``s_id``; columns ``data_format``, ``body_part``, ``channel``,
-        ``axis``). Empty (with the same index/column names) if a foot has no stride.
+        ``axis``). Empty (with the same index/column names) if a foot has no stride. See the notes for the parameters.
+
+    Notes
+    -----
+    A stride starts and ends at the minimum foot velocity during stance. The column level ``channel`` of ``features_``
+    contains the following parameters. Those marked with * are calculated by gaitmap
+    (:class:`~gaitmap.parameters.TemporalParameterCalculation`,
+    :class:`~gaitmap.parameters.SpatialParameterCalculation`), IC and TC are the initial and terminal foot contact.
+
+    ============================ =========== =====================================================================
+    Parameter                    Unit        Description
+    ============================ =========== =====================================================================
+    ``TemporalFeatures``
+    ``stride_time`` *            s           Time between two consecutive ICs of the same foot
+    ``swing_time`` *             s           Time from TC to the next IC
+    ``stance_time`` *            s           ``stride_time - swing_time``
+    ``SpatialFeatures``
+    ``stride_length`` *          m           Distance in the floor plane between start and end of the stride
+    ``gait_velocity`` *          m/s         ``stride_length / stride_time``
+    ``cadence``                  strides/min ``60 * gait_velocity / stride_length`` (strides, not steps)
+    ``arc_length`` *             m           Length of the path of the foot
+    ``ic_angle``, ``tc_angle`` * deg         Angle between foot and floor at IC and TC, positive if the toe is up
+    ``turning_angle`` *          deg         Rotation of the foot around the vertical axis, positive to the left
+    ``max_orientation_change`` * deg         Maximum change of the foot angle in the sagittal plane
+    ``max_sensor_lift`` *        m           Maximum height of the foot segment relative to the start of the stride
+    ``max_lateral_excursion`` *  m           Maximum lateral distance to the line from start to end of the stride
+    ``max/min_knee_flexion``     deg         Maximum and minimum ``z`` angle of the knee of the same side
+    ``max/min_arm_flexion``      deg         Maximum and minimum ``z`` angle of the elbow of the same side
+    ============================ =========== =====================================================================
+
+    The units require positions in meters and joint angles in degrees, as in Xsens data.
     """
 
     turning_threshold_deg: float
@@ -80,7 +110,7 @@ class StrideDetection(_AlgorithmWithResults):
         max_stride_time_sec: float = 2.0,
         event_distance_m: float = 0.4,
         event_prominence_m: float = 0.2,
-        quaternion_order: QuaternionOrder = "xyzw",
+        quaternion_order: QuaternionOrder = "wxyz",
     ) -> None:
         self.turning_threshold_deg = turning_threshold_deg
         self.max_stride_time_sec = max_stride_time_sec
@@ -98,7 +128,8 @@ class StrideDetection(_AlgorithmWithResults):
             Xsens data with the columns ``mvnx_segment`` (segments ``LeftFoot``, ``RightFoot``, ``Pelvis``;
             channels ``pos``, ``vel``, ``ori``) and ``mvnx_joint`` (knee and elbow angles). The index must be strictly
             increasing time in seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
-            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not modified.
+            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not
+            modified.
         sampling_rate_hz : float
             Sampling rate of ``data`` in Hz.
 
@@ -355,7 +386,7 @@ def _convert_position_and_orientation(
     data: pd.DataFrame,
     min_vel_event_list: pd.DataFrame,
     sequence_list: pd.DataFrame,
-    quaternion_order: QuaternionOrder = "xyzw",
+    quaternion_order: QuaternionOrder = "wxyz",
 ) -> pd.DataFrame:
     """Convert data to match gaitmap definition.
 
@@ -366,7 +397,7 @@ def _convert_position_and_orientation(
     min_vel_event_list : :class:`~pandas.DataFrame`
         dataframe with segmented steps, according to gaitmap definition
     sequence_list : :class:`~pandas.DataFrame`
-        Walking bouts. Unused (as on main); kept to leave the signature unchanged.
+        Walking bouts. Unused; kept to leave the signature unchanged.
     quaternion_order : {"xyzw", "wxyz"}
         Order of unnamed orientation columns.
 
@@ -509,24 +540,19 @@ def _get_stride_events_new(
     side: str,
     distance_threshold: float = 0.4,
     prominence: float = 0.2,
-    quaternion_order: QuaternionOrder = "xyzw",
+    quaternion_order: QuaternionOrder = "wxyz",
 ) -> pd.DataFrame:
-    # maximum distance between feet is possible stride event tc for foot with angle < 0 and ic for foot with angle > 0
+    # maximum distance between feet is a possible stride event: ic of the foot with the toe up (front foot, angle > 0),
+    # tc of the foot with the toe down (rear foot, angle < 0)
     dist = (data["LeftFoot"]["pos"] - data["RightFoot"]["pos"]).apply(np.linalg.norm, axis=1)
 
     data_one_foot = data["LeftFoot"] if side == "left" else data["RightFoot"]
 
-    forward = pd.DataFrame(
-        Rotation.from_quat(as_xyzw(data_one_foot["ori"], quaternion_order)).apply([1, 0, 0]),
-        columns=list("xyz"),
-        index=data_one_foot["ori"].index,
-    )
-    floor_angle = np.rad2deg(find_unsigned_3d_angle(forward.to_numpy(), np.array([0, 0, 1]))) - 90
-    floor_angle = pd.Series(floor_angle, index=forward.index)
+    foot_angle = x_axis_elevation_deg(data_one_foot["ori"], quaternion_order)
 
     peaks, _ = find_peaks(dist, height=distance_threshold, prominence=prominence)
 
-    angle_at_event = floor_angle.iloc[peaks]
+    angle_at_event = foot_angle.iloc[peaks]
 
     tc = pd.Series(angle_at_event[angle_at_event < 0].index)
     ic = pd.Series(angle_at_event[angle_at_event >= 0].index)

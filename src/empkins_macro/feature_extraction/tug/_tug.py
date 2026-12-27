@@ -5,22 +5,17 @@ import numbers
 import numpy as np
 import pandas as pd
 
-try:
-    from gaitmap.utils.rotations import find_unsigned_3d_angle
-except ImportError as e:
-    raise ImportError("gaitmap is not installed. Please install gaitmap manually!") from e
 from scipy.ndimage import find_objects, label
 from scipy.signal import find_peaks
-from scipy.spatial.transform import Rotation
 from tpcp import make_action_safe
 from typing_extensions import Self
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
-from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw
+from empkins_macro.feature_extraction._orientation import QuaternionOrder, x_axis_elevation_deg
 from empkins_macro.feature_extraction._time_index import warn_if_rate_mismatch
 
 
 class TUG(_AlgorithmWithResults):
-    """Detect the Timed-Up-and-Go movement and compute its features.
+    r"""Detect the Timed-Up-and-Go movement and compute its features.
 
     The constructor only stores parameters; :meth:`extract` does the work, returns ``self`` and stores the results in
     attributes with a trailing underscore. Results of earlier runs are removed at the start of every run and after a
@@ -35,8 +30,8 @@ class TUG(_AlgorithmWithResults):
     stride_threshold_m : float
         Minimum distance between both feet (meters) for a step peak.
     quaternion_order : {"xyzw", "wxyz"}
-        Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3``); the
-        legacy implementation interpreted them as ``xyzw``.
+        Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3`` of the
+        MVNX reader). MVNX files store the scalar first (``"wxyz"``).
 
     Attributes
     ----------
@@ -48,7 +43,27 @@ class TUG(_AlgorithmWithResults):
         Start and end time (seconds) of the TUG.
     features_ : pd.DataFrame
         Column ``data`` indexed by ``features``: ``tug_time``, ``time_to_stand_up``, ``first_step_length``,
-        ``Head_min_angle``, ``Head_mean_angle``, ``T8_min_angle``, ``T8_mean_angle``, ``num_strides``.
+        ``Head_min_angle``, ``Head_mean_angle``, ``T8_min_angle``, ``T8_mean_angle``, ``num_strides``. See the notes.
+
+    Notes
+    -----
+    ================================== ==== ======================================================================
+    Feature                            Unit Description
+    ================================== ==== ======================================================================
+    ``tug_time``                       s    Duration of the TUG interval, ``end_ - start_``
+    ``time_to_stand_up``               s    Time from ``start_`` until the angle (see below) of the first upper
+                                            leg changes its sign, i.e. until the thigh is upright
+    ``first_step_length``              m    Displacement of the feet from ``start_`` to the second peak of the
+                                            distance between both feet (the larger value of both feet)
+    ``Head_min/mean_angle``            deg  Minimum and mean angle of the head
+    ``T8_min/mean_angle``              deg  Minimum and mean angle of the chest (T8)
+    ``num_strides``                    \-   Number of peaks of the distance between both feet. Every step gives one
+                                            peak, so despite the name these are steps, not strides
+    ================================== ==== ======================================================================
+
+    The angles are measured between the ``x`` axis of the segment and the horizontal plane and are positive if the axis
+    points upwards: they are negative if the person leans forward or looks down, and the minimum is the strongest
+    forward inclination. The units require positions in meters, as in Xsens data.
     """
 
     movement_threshold: float
@@ -70,7 +85,7 @@ class TUG(_AlgorithmWithResults):
         movement_threshold: float = 0.05,
         smoothing_window_samples: int = 20,
         stride_threshold_m: float = 0.4,
-        quaternion_order: QuaternionOrder = "xyzw",
+        quaternion_order: QuaternionOrder = "wxyz",
     ) -> None:
         self.movement_threshold = movement_threshold
         self.smoothing_window_samples = smoothing_window_samples
@@ -87,7 +102,8 @@ class TUG(_AlgorithmWithResults):
             Xsens data with ``mvnx_segment`` columns for ``T8``, ``Head``, ``LeftUpperLeg``, ``RightUpperLeg``,
             ``LeftFoot`` and ``RightFoot`` (channels ``pos``, ``vel``, ``ori``). The index must be strictly
             increasing time in seconds (or a ``DatetimeIndex``); a ``UserWarning`` is issued if its sample
-            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not modified.
+            spacing (median and mean) deviates by more than 1 % from ``1 / sampling_rate_hz``. The data are not
+            modified.
         sampling_rate_hz : float
             Sampling rate of ``data`` in Hz.
 
@@ -184,8 +200,8 @@ class TUG(_AlgorithmWithResults):
         return pd.Series(self.end_ - self.start_, ["tug_time"])
 
     def _calc_time_to_stand_up(self) -> pd.Series:
-        left_fa = _get_floor_angle(self.data_["mvnx_segment"]["LeftUpperLeg"]["ori"], self.quaternion_order)
-        right_fa = _get_floor_angle(self.data_["mvnx_segment"]["RightUpperLeg"]["ori"], self.quaternion_order)
+        left_fa = x_axis_elevation_deg(self.data_["mvnx_segment"]["LeftUpperLeg"]["ori"], self.quaternion_order)
+        right_fa = x_axis_elevation_deg(self.data_["mvnx_segment"]["RightUpperLeg"]["ori"], self.quaternion_order)
 
         if not len(zero_crossings(left_fa)) or not len(zero_crossings(right_fa)):
             raise ValueError("Standing transition requires a floor-angle crossing for both legs")
@@ -216,16 +232,12 @@ class TUG(_AlgorithmWithResults):
         return pd.Series(max(left_len, right_len), ["first_step_length"])
 
     def _calc_mean_angle(self, body_part: str) -> pd.Series:
-        angle = _get_floor_angle(
-            data=self.data_["mvnx_segment"][body_part]["ori"], quaternion_order=self.quaternion_order
-        )
+        angle = x_axis_elevation_deg(self.data_["mvnx_segment"][body_part]["ori"], self.quaternion_order)
 
         return pd.Series(angle.mean(), [f"{body_part}_mean_angle"])
 
     def _calc_min_angle(self, body_part: str) -> pd.Series:
-        angle = _get_floor_angle(
-            data=self.data_["mvnx_segment"][body_part]["ori"], quaternion_order=self.quaternion_order
-        )
+        angle = x_axis_elevation_deg(self.data_["mvnx_segment"][body_part]["ori"], self.quaternion_order)
 
         return pd.Series(angle.min(), [f"{body_part}_min_angle"])
 
@@ -233,21 +245,13 @@ class TUG(_AlgorithmWithResults):
         return pd.Series(len(get_strides(self.data_, self.stride_threshold_m)), ["num_strides"])
 
 
-def _get_floor_angle(data: pd.DataFrame, quaternion_order: QuaternionOrder = "xyzw") -> pd.Series:
-    forward = pd.DataFrame(
-        Rotation.from_quat(as_xyzw(data, quaternion_order)).apply([1, 0, 0]),
-        columns=list("xyz"),
-        index=data.index,
-    )
-    floor_angle = np.rad2deg(find_unsigned_3d_angle(forward.to_numpy(), np.array([0, 0, 1]))) - 90
-    return pd.Series(floor_angle, index=forward.index)
-
-
 def zero_crossings(df: pd.Series) -> np.ndarray:
+    """Return the positions of the last samples before a sign change."""
     return np.where(np.diff(np.signbit(df)))[0]
 
 
 def get_strides(data: pd.DataFrame, thres: float) -> pd.Series:
+    """Return the peaks of the distance between both feet above ``thres`` (meters), one per step, by time."""
     left_pos = data["mvnx_segment"]["LeftFoot"]["pos"]
     right_pos = data["mvnx_segment"]["RightFoot"]["pos"]
 

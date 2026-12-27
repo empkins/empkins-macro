@@ -85,6 +85,22 @@ class GenericFeatures(BaseMotionFeature):
     the absolute Fourier spectrum. The variants with and without ``_nan_safe`` have the same labels and cannot be
     combined in one instance.
 
+    Missing samples (NaN) are not treated in the same way by all features. Interpolate them first if the features are to
+    be compared with each other:
+
+    - ``max_val``, ``abs_max``, ``mean``, ``mean_abs``, ``std`` and ``cov`` ignore them for every axis; ``mean_norm``
+      and ``std_norm`` ignore samples with NaN in any axis.
+    - ``entropy_norm``, ``abs_energy`` and ``abs_energy_norm`` remove samples with NaN in any axis. The energy is a sum
+      and becomes smaller by this.
+    - ``fft_aggregated_nan_safe`` and ``fft_aggregated_norm_nan_safe`` use the longest section without missing data.
+    - ``entropy`` and ``fft_aggregated`` are NaN for every axis with a missing sample.
+    - The norm features ``max_val_norm``, ``abs_max_norm``, ``cov_norm`` and ``fft_aggregated_norm`` are NaN if any axis
+      has a missing sample.
+    - ``zero_crossings`` (for every axis) and ``mean_crossings_norm`` (any axis) skip them: a gap counts as one crossing
+      if the values before and after it are on different sides of the threshold.
+
+    For a group, body parts whose result is NaN are left out of the average without a warning.
+
     Examples
     --------
     >>> generic = GenericFeatures(

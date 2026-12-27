@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Overview: which results must be recomputed
+
+"Old" refers to all versions before the changes in this section (last commit: 9abb46b). Do not mix old and new values of
+the affected features. Everything that is derived from them, e.g. temporal-change features or differences to a baseline,
+must be recomputed as well.
+
+| Features | Affected recordings | Reason (section below) |
+| --- | --- | --- |
+| `static_periods` | all | event durations and sampling rate; no period detected |
+| `below_threshold`, `euclidean_distance` | all | event durations and sampling rate; no period detected; NaN and constant-zero signals |
+| `linefit_*`, `polyfit_2d_*` | all | swapped coefficient labels: same names, different meaning (`polyfit_2d_a1` is unchanged) |
+| `diff_head_tail` of `extract_temporal_features` | all | the last window was ignored |
+| `linefit_*`, `polyfit_2d_*` | any feature infinite in any window | results of all other features were missing |
+| all temporal-change features except `max_min` and `percent_dec` | windows combined with `pd.concat` in unsorted order | windows were not sorted |
+| COP path length in sliding windows | all; by far the largest change with `prepro_algo` | the filter had no effect; step before each window |
+| rotary spectral analysis (`PSD_CW`, `PSD_CCW`) and all features computed from it | all | filters removed almost all of the sway; new method |
+| `spectral_skewness` | all | moments were neither central nor normalized |
+| other PSD features of COP data | PSD with NaN or only zeros | placeholder values of 0 |
+| `fft_aggregated`, `fft_aggregated_nan_safe` | several axes: crashed before, so there are no old values. One axis: only signals with infinite values or a sum of exactly 0 | aggregate per axis |
+| `zero_crossings`, `mean_crossings_norm` | missing samples (NaN) | a gap added up to two crossings |
+| `fft_aggregated_norm_nan_safe` | only signals with infinite values | selection of the section |
+| all gait features | all Xsens (MVNX) recordings; `ic_angle`, `tc_angle` and `turning_angle` of every stride, the means of all others through turning strides | order of the quaternion components |
+
+Not affected by corrections: all other generic features, `flexion`, `range_of_motion`, `absolute_movement`, COP
+sample-wise distances and total path length, and the metrics in `utils`. TUG features of MVNX data are also unchanged.
+The old gait code did not run with pandas 2 for recordings with strides.
+
 ### ⚠️ Breaking: motion features are configured as classes, the function API was removed
 
 The generic and expert motion features are now tpcp algorithms that are combined in a `MotionFeatureSet`, in Python or
@@ -30,7 +57,7 @@ feature_set = MotionFeatureSet([("static_hands", static), ("mean_hands", mean)])
 features = feature_set.extract(data, system="xsens", sampling_rate_hz=60).features_
 ```
 
-The README contains the same migration for configuration files and a table of all parameters.
+The README contains the same migration for configuration files and a table of the changed parameters.
 
 **The API change alone does not change any result:** values, index and labels of the features are the same (pinned by
 references generated with the old functions). Results do change by the corrections listed below, which require
@@ -51,8 +78,8 @@ recomputing the features. Differences in behavior:
 - `Flexion` raises a `ValueError` for a group of joints. Before, only the first one was used.
 
 `extract_spatio_temporal_features`, `extract_tug_features`, `extract_temporal_features`, `clean_features`,
-`relative_to_baseline` and `condition_difference` are not affected by this change (see the gait and TUG section for their
-other changes).
+`relative_to_baseline` and `condition_difference` are not affected by this change (see the sections below for their other
+changes).
 
 ### Added
 
@@ -87,10 +114,24 @@ other changes).
   - A feature that cannot be computed at all (e.g. only missing values) is reported on `stderr` and skipped if other
     features give results. A `ValueError` is raised only if nothing can be computed.
 - `BaseMotionFeature`: base class for own motion features.
-- New dependency: `pyyaml>=6.0`.
+- `TemporalChangeFeatures`: tpcp algorithm for the changes of features over consecutive windows, e.g.
+  `TemporalChangeFeatures(["linefit_1d", "max_min"]).extract(features).features_`. The parameter `window_level` is the
+  name of the index level with the windows (default: `window_count`). The docstring lists all features. Results that
+  cannot be computed are NaN.
 - `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` (`min_max`, `diff_head_tail`,
   `average_decrease`, `percent_decrease`, `approximation_2d`, `slope`) have a new optional parameter
   `participant_level`: the name of the index level with the participant IDs. Default: `participant`.
+
+### Changed: `extract_temporal_features`
+
+The function is deprecated (see "Deprecated") and now calls `TemporalChangeFeatures`. Its values, index and row order are the same
+as before (pinned by a reference generated with the old function), including that NaN results are dropped, except for
+the corrections in "Result correction: infinite values and window order". Invalid input raises a `ValueError` or
+`TypeError` that describes the problem:
+
+- An unknown feature raises a `ValueError` (before: `AssertionError`).
+- A feature that is listed twice raises a `ValueError` (before: duplicate rows).
+- Data with several value columns raise a `ValueError`. Before, the columns were silently treated as additional windows.
 
 ### ⚠️ Gait and TUG: tpcp actions (breaking API)
 
@@ -102,17 +143,17 @@ an explicit argument. They derive from a private `_AlgorithmWithResults` and del
 that private base).
 
 - `StrideDetection(turning_threshold_deg=5.0, max_stride_time_sec=2.0, event_distance_m=0.4,
-  event_prominence_m=0.2, quaternion_order="xyzw")` with actions `detect(data, *, sampling_rate_hz)`
+  event_prominence_m=0.2, quaternion_order="wxyz")` with actions `detect(data, *, sampling_rate_hz)`
   (strides and walking bouts only) and `extract(data, *, sampling_rate_hz)` (also the features). The public method
   `calc_spatio_temporal_features` was removed; use `extract`.
   Results: `data_`, `sampling_rate_hz_`, `stride_events_`, `walking_bouts_`, `features_`.
-- `TUG(movement_threshold=0.05, smoothing_window_samples=20, stride_threshold_m=0.4, quaternion_order="xyzw")` with
+- `TUG(movement_threshold=0.05, smoothing_window_samples=20, stride_threshold_m=0.4, quaternion_order="wxyz")` with
   the action `extract(data, *, sampling_rate_hz)`. The public method `TUG.extract_tug_features` was removed; use
   `extract`. Results: `data_`, `sampling_rate_hz_`, `start_`, `end_`, `features_`. `TUG` is exported from
   `empkins_macro.feature_extraction.tug`.
 - **Breaking:** `extract_spatio_temporal_features(data, feature_dict=None, *, sampling_rate_hz)` and
   `extract_tug_features(data, *, sampling_rate_hz)` require the sampling rate (keyword-only, no default; omitting it
-  raises a `TypeError`). Main assumed 60 Hz silently (and `extract_spatio_temporal_features` crashed anyway). An
+  raises a `TypeError`). The old version assumed 60 Hz silently (and `extract_spatio_temporal_features` crashed anyway). An
   unknown feature name raises a `ValueError` instead of an `AssertionError`.
 - Input is validated: DataFrame, finite positive rate, strictly increasing and finite time index (a `DatetimeIndex` is
   converted to seconds since the first sample), valid thresholds. The time index is **not** required to be uniform:
@@ -125,7 +166,8 @@ that private base).
   has a gap larger than 1.5 sample periods, because the position-based `gait_velocity` and `cadence` are biased then
   (e.g. +11 % if every 10th frame is missing); interpolate missing frames first.
 - Orientation columns named `x`, `y`, `z`, `w` are selected by name; unnamed columns (`q0` ... `q3` of the MVNX reader)
-  are read positionally as `xyzw` (as before) or as `wxyz` with `quaternion_order="wxyz"`.
+  are read positionally as `wxyz` (scalar first, the order of MVNX files; before: `xyzw`, see the next section) or as
+  `xyzw` with `quaternion_order="xyzw"`.
 - The `print` of the stride count was removed.
 
 Migration:
@@ -138,30 +180,31 @@ Migration:
 | `t = TUG(data); t.extract_tug_features(); t.features, t.start, t.end` | `t = TUG().extract(data, sampling_rate_hz=60); t.features_, t.start_, t.end_` |
 | `extract_spatio_temporal_features(data)` / `extract_tug_features(data)` | `extract_spatio_temporal_features(data, sampling_rate_hz=60)` / `extract_tug_features(data, sampling_rate_hz=60)` (required) |
 
-Result changes (verified against main 271fbd5 on synthetic, deterministic data with
-`tests/data/generate_gait_tug_main_reference.py`; main does not run on pandas 2, see below):
+Result changes (verified against the old version, commit 271fbd5, on synthetic, deterministic data with
+`tests/data/generate_gait_tug_main_reference.py`; the old version does not run on pandas 2, see below):
 
-- Main raised `AttributeError: 'DataFrame' object has no attribute 'append'` for **every** input with at least one
+- The old version raised `AttributeError: 'DataFrame' object has no attribute 'append'` for **every** input with at least one
   stride (`DataFrame.append` was removed in pandas 2; used by `_cut_data` and `_get_gait_sequence`). Replaced by
   `pd.concat` (same semantics: `loc[start:end]` is inclusive; no sequences give an empty frame). With `append`
   restored, all gait features, stride events (`start`, `end`, `tc`, `ic`, `min_vel`, `pre_ic`) and the TUG features,
-  `start` and `end` of the new code are **identical to main (max. absolute and relative deviation 0.0)** for the
+  `start` and `end` of the new code are **identical to the old version (max. absolute and relative deviation 0.0)** for the
   single-bout (60 and 100 Hz), two-bout and two TUG cases (and, for the stride events, the 1.07 s case); see
   `tests/test_gait_tug_parity.py`.
-- Only deviation of the values: the `end` of the last of several walking bouts was `NaN` on main under pandas 2
+  Exceptions are the foot angles and turning strides, see the next section.
+- Only deviation of the values: the `end` of the last of several walking bouts was `NaN` in the old version under pandas 2
   (`sequ.iloc[-1]["end"] = ...` is a no-op chained assignment). Now it is the end of the last stride (two-bout case,
   left/right: `NaN` -> 19.25 s / 18.75 s). `features_` does not depend on the bouts and is unaffected.
-- Data without any stride: main raised `ValueError: Columns must be same length as key`; now `features_` is an empty
+- Data without any stride: the old version raised `ValueError: Columns must be same length as key`; now `features_` is an empty
   frame with the usual index/column names and the high-level function returns an empty frame.
-- TUG without movement: main raised a numpy `argmax` error; now `ValueError: No TUG movement interval detected`. Missing
-  standing transition or fewer than two step peaks raise a clear `ValueError` (main: `IndexError`).
-- Sample positions for gaitmap: main passed `time * sampling_rate` as event samples, and gaitmap casts `ic - start` to
+- TUG without movement: the old version raised a numpy `argmax` error; now `ValueError: No TUG movement interval detected`. Missing
+  standing transition or fewer than two step peaks raise a clear `ValueError` (before: `IndexError`).
+- Sample positions for gaitmap: the old version passed `time * sampling_rate` as event samples, and gaitmap casts `ic - start` to
   `Int64`. On a time index that is not exactly `k / sampling_rate` (millisecond-rounded timestamps, nanosecond
   datetimes, a stride period that is not a whole number of samples such as 1.07 s) that cast raised `TypeError:
-  cannot safely cast non-equivalent object to int64` in main's `calc_spatio_temporal_features`. All event times are labels of
+  cannot safely cast non-equivalent object to int64` in the old `calc_spatio_temporal_features`. All event times are labels of
   the time index, so they are now converted by index position. On an exact grid starting at 0 the positions are
   identical to `time * sampling_rate`, so the results above are unchanged. The synthetic case with a 1.07 s stride
-  period is stored in the reference as well: main crashes in the feature calculation there, its stride events are
+  period is stored in the reference as well: the old version crashes in the feature calculation there, its stride events are
   reproduced exactly and the stride times are within one sample of 1.07 s.
 
 Fixed:
@@ -171,10 +214,56 @@ Fixed:
   `system` (default `"xsens"`), is exported, and returns the mean vertical (`z`) velocity per body part and channel
   (before: a mis-indexed `data["T8"]["vel"]["z"]`; the feature name is now `torso_bounce`, not `abs_max`).
 
-Not changed: all COP code, tests and results (`path_length_mm`, `cop_main_reference.json`).
+The gait and TUG change does not affect COP results. For their changes see the postural sway section.
+
+### ⚠️ Result correction: quaternion order of Xsens (MVNX) data in gait features (closes #5)
+
+MVNX files store quaternions with the scalar first (`w, x, y, z`; the identity pose is `1 0 0 0`), but `StrideDetection`
+and `TUG` read them as `x, y, z, w`. This inverts the angle between the segment and the floor and loses the heading. The
+default of `quaternion_order` is now `"wxyz"`. The angle is now positive if the `x` axis of the segment (e.g. the toe)
+points upwards, as in gaitmap, so that the initial contact is still assigned to the front foot.
+
+| MVNX data, default settings | Before | Now |
+| --- | --- | --- |
+| Stride events before removing turns, `stride_time`, `stride_length`, ... of a single stride | correct | unchanged |
+| `ic_angle`, `tc_angle` (synthetic example: toe 30° up at IC, 30° down at TC) | -30°, 30° | 30°, -30° |
+| `turning_angle` | wrong | correct |
+| Strides with a hip turning angle above `turning_threshold_deg` (synthetic example with a 90° turn) | kept: 36 strides | dropped: 28 strides |
+| TUG features | correct, but the angles were documented with the wrong sign | unchanged |
+
+- **All gait features of MVNX data must be recomputed.** Recordings with turns contain fewer strides now, which also
+  changes the mean values of all gait features.
+- `Head_*_angle` and `T8_*_angle` of `TUG` are negative if the person leans forward; the minimum is the strongest forward
+  inclination.
+- Orientation columns named `x`, `y`, `z`, `w` and data with an explicit `quaternion_order` were read correctly, but with
+  them the old code swapped the initial and terminal contacts and inverted the TUG angles. Recompute the gait and TUG
+  features in this case.
+- Unnamed columns with the scalar last now need `quaternion_order="xyzw"`.
+
+### Dependencies
+
+- **`gaitmap` is now installed with the new extra `gait`** (`empkins-macro[gait]`, `gaitmap>=2.6,<3`). It is required for
+  `StrideDetection` and `extract_spatio_temporal_features`.
+- BioPsyKit `>=0.15,<1` is required and installed from PyPI (before: any version, from the git `main` branch). empkins-io
+  is installed from its git repository instead of a local path, so a fresh clone can be installed.
+- Packages that are used directly are now declared: `numpy>=1.26` (NumPy 2 is supported), `pandas>=2.1,<3`,
+  `scipy>=1.11,<2`, `tpcp>=2.2,<3`, `scikit-learn>=1.3`, `typing-extensions>=4.5` and `pyyaml>=6.0` (new, for the
+  configuration files). `tsfresh>=0.21,<1` is required (before: any version below 1). `stumpy` and `setuptools` are no
+  longer direct dependencies.
+
+### Documentation
+
+- Docstrings for all generic calculators, `extract_temporal_features`, `condition_difference` and the temporal-change
+  functions. The docstring of `GenericFeatures` describes how every feature treats missing samples, those of
+  `StrideDetection` and `TUG` list all parameters with units. No change of results.
+- README sections for gait and TUG, postural sway and temporal-change features.
 
 ### Deprecated
 
+- `extract_temporal_features` emits a `DeprecationWarning` and will be removed in a future version. Migration: replace
+  `extract_temporal_features(data, feature_list, index_name)` by
+  `TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_.dropna()`. Without `dropna()`,
+  results that cannot be computed are kept as NaN.
 - `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` no longer require an index level
   called `subject`. `subject` is still used if there is no level `participant` and `participant_level` is not set, but
   it emits a `DeprecationWarning`. Migration: rename the level to `participant` or pass `participant_level="subject"`.
@@ -311,6 +400,42 @@ and the `*_norm` variants (see below).
   `[1, -1] * 32` -> centroid `32.0`; a sine with an integer number of periods sums to ~1e-15, not exactly 0, and was
   already computed).
 
+### ⚠️ Result correction: missing samples in `zero_crossings` and `mean_crossings_norm`
+
+**Both features must be recomputed for recordings with missing samples (NaN).** Without missing samples the results are
+unchanged.
+
+- **Before:** a missing sample counted as "not above the threshold" (0 or the mean of the norm). A gap within a section
+  above the threshold therefore added two crossings, and a gap at the start or end of the recording next to such a
+  section added one.
+- **Now:** missing samples are skipped. A gap counts as one crossing if the values before and after it are on different
+  sides of the threshold, as before. For the norm, a sample is missing if any axis is NaN.
+- Without any valid sample the result is NaN (before: 0). In a group, such a body part no longer lowers the average.
+
+Example (`2 + sin(2 * pi * 0.5 * t + 0.1)` on all axes, 10 s at 60 Hz; before / after):
+
+| Missing samples | `zero_crossings` (per axis) | `mean_crossings_norm` |
+| --- | --- | --- |
+| none | 0 → 0 | 10 → 10 |
+| the first sample | 1 → 0 | 11 → 10 |
+| 4 samples (3 gaps) | 6 → 0 | 14 → 10 |
+| 5 % of the samples (random) | 54 → 0 | 40 → 10 |
+| all | 0 → NaN | 0 → NaN |
+
+### ⚠️ Result correction: infinite values and window order (temporal change features)
+
+- `linefit_1d(_half)` and `polyfit_2d(_half)`: one infinite value (e.g. `cov` of a signal with mean 0) made the
+  coefficients of **all** series in the input NaN, and `extract_temporal_features` dropped them without a message. Now
+  only the series with the infinite value is NaN. Finite input is not affected. Example with the series `mean = 0..5`
+  and a second series with one infinite value: before no `linefit` results at all, after `linefit_a0 = 0` and
+  `linefit_a1 = 1` for `mean`.
+- `extract_temporal_features` now always sorts the windows. Before, they stayed in the order of the keys if the windows
+  had been combined with `pd.concat({3: ..., 0: ...}, names=["window_count"])` in unsorted order. Example, value = window
+  number for the order `5, 0, 1, 2, 3, 4`: `linefit_a1` 0.143 before, 1 after. Data that were read from a file are not
+  affected, because their index was already sorted correctly.
+
+Temporal-change features must be recomputed if one of these conditions applies.
+
 ### ⚠️ Result correction: polynomial coefficient labels and `diff_head_tail` (temporal change features)
 
 **⚠️ Same column names, swapped meaning: `linefit_a0`/`a1` and `polyfit_2d_a0`/`a2` (incl. the `_half` variants)
@@ -331,7 +456,7 @@ Example, row `y = 2 + 3x` (`linefit_1d`):
 Example, row `y = 1 + 2x + 3x²` (`polyfit_2d`): before `a0 = 3, a1 = 2, a2 = 1`; after `a0 = 1, a1 = 2, a2 = 3`.
 For direct calls of the functions, the column order of the output also changes from `a{N}, …, a0` to `a0, …, a{N}`
 (`extract_temporal_features` returns long format, where features are addressed by name and the order is irrelevant).
-Hence, on main `linefit_a0` was the
+Hence, in the old version `linefit_a0` was the
 **slope** and `linefit_a1` the **intercept**; for `polyfit_2d`, `a0` was the quadratic and `a2` the constant term.
 The middle coefficient `polyfit_2d_a1` keeps its meaning.
 
@@ -356,8 +481,8 @@ wrapped around to the whole recording). Evidence: in an internal study dataset, 
 detected period unchanged (verified with regression tests against BioPsyKit 0.13.2); those results change through the
 correction above.
 
-Related follow-up issue: [#3](https://github.com/empkins/empkins-macro/issues/3) (NaN and
-constant signals).
+NaN and constant-zero signals are covered by the correction for
+[#3](https://github.com/empkins/empkins-macro/issues/3) above.
 
 ### ⚠️ Postural sway: uniform tpcp algorithms (breaking API change, windowed COP results change)
 
@@ -423,6 +548,7 @@ recomputed; do not mix them with stored values:**
 - `overlap_percent` is always read as percent. Values in `(0, 1]` (read as fraction by biopsykit) emit a
   `UserWarning`; `overlap_percent=1` raised before and now means 1 %.
 
-Unchanged, verified against main 271fbd5 (`tests/test_cop_parity.py`, reference `tests/data/cop_main_reference.json`):
-sample-wise distances and total path lengths (with and without NaN rows), RSA on the wide Zebris frame (only with the
-former settings, see above) and PSD features except `spectral_skewness` agree to 1e-10 relative tolerance or better. Windowed path lengths agree after subtracting the boundary step.
+Unchanged, verified against the old version, commit 271fbd5 (`tests/test_cop_parity.py`, reference
+`tests/data/cop_main_reference.json`): sample-wise distances and total path lengths (with and without NaN rows), RSA on
+the wide Zebris frame (only with the former settings, see above) and PSD features except `spectral_skewness` agree to
+1e-10 relative tolerance or better. Windowed path lengths agree after subtracting the boundary step.
