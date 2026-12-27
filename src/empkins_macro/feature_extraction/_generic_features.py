@@ -96,8 +96,8 @@ class GenericFeatures(BaseMotionFeature):
     - ``entropy`` and ``fft_aggregated`` are NaN for every axis with a missing sample.
     - The norm features ``max_val_norm``, ``abs_max_norm``, ``cov_norm`` and ``fft_aggregated_norm`` are NaN if any axis
       has a missing sample.
-    - ``zero_crossings`` and ``mean_crossings_norm`` can be too large: a missing sample counts as not above the
-      threshold, so a gap within a section above it adds two crossings.
+    - ``zero_crossings`` (for every axis) and ``mean_crossings_norm`` (any axis) skip them: a gap counts as one crossing
+      if the values before and after it are on different sides of the threshold.
 
     For a group, body parts whose result is NaN are left out of the average without a warning.
 
