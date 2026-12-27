@@ -14,6 +14,8 @@ must be recomputed as well.
 | `below_threshold`, `euclidean_distance` | all | event durations and sampling rate; no period detected; NaN and constant-zero signals |
 | `linefit_*`, `polyfit_2d_*` | all | swapped coefficient labels: same names, different meaning (`polyfit_2d_a1` is unchanged) |
 | `diff_head_tail` of `extract_temporal_features` | all | the last window was ignored |
+| `linefit_*`, `polyfit_2d_*` | any feature infinite in any window | results of all other features were missing |
+| all temporal-change features except `max_min` and `percent_dec` | windows combined with `pd.concat` in unsorted order | windows were not sorted |
 | COP path length in sliding windows | all; by far the largest change with `prepro_algo` | the filter had no effect; step before each window |
 | PSD features of COP data | PSD with NaN or only zeros | placeholder values of 0 |
 | `fft_aggregated`, `fft_aggregated_nan_safe` | several axes: crashed before, so there are no old values. One axis: only signals with infinite values or a sum of exactly 0 | aggregate per axis |
@@ -72,8 +74,8 @@ recomputing the features. Differences in behavior:
 - `Flexion` raises a `ValueError` for a group of joints. Before, only the first one was used.
 
 `extract_spatio_temporal_features`, `extract_tug_features`, `extract_temporal_features`, `clean_features`,
-`relative_to_baseline` and `condition_difference` are not affected by this change (see the gait and TUG section for their
-other changes).
+`relative_to_baseline` and `condition_difference` are not affected by this change (see the sections below for their other
+changes).
 
 ### Added
 
@@ -108,9 +110,24 @@ other changes).
   - A feature that cannot be computed at all (e.g. only missing values) is reported on `stderr` and skipped if other
     features give results. A `ValueError` is raised only if nothing can be computed.
 - `BaseMotionFeature`: base class for own motion features.
+- `TemporalChangeFeatures`: tpcp algorithm for the changes of features over consecutive windows, e.g.
+  `TemporalChangeFeatures(["linefit_1d", "max_min"]).extract(features).features_`. The parameter `window_level` is the
+  name of the index level with the windows (default: `window_count`). The docstring lists all features. Results that
+  cannot be computed are NaN.
 - `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` (`min_max`, `diff_head_tail`,
   `average_decrease`, `percent_decrease`, `approximation_2d`, `slope`) have a new optional parameter
   `participant_level`: the name of the index level with the participant IDs. Default: `participant`.
+
+### Changed: `extract_temporal_features`
+
+The function is deprecated (see "Deprecated") and now calls `TemporalChangeFeatures`. Its values, index and row order are the same
+as before (pinned by a reference generated with the old function), including that NaN results are dropped, except for
+the corrections in "Result correction: infinite values and window order". Invalid input raises a `ValueError` or
+`TypeError` that describes the problem:
+
+- An unknown feature raises a `ValueError` (before: `AssertionError`).
+- A feature that is listed twice raises a `ValueError` (before: duplicate rows).
+- Data with several value columns raise a `ValueError`. Before, the columns were silently treated as additional windows.
 
 ### ⚠️ Gait and TUG: tpcp actions (breaking API)
 
@@ -213,6 +230,10 @@ The gait and TUG change does not affect COP results. For their changes see the p
 
 ### Deprecated
 
+- `extract_temporal_features` emits a `DeprecationWarning` and will be removed in a future version. Migration: replace
+  `extract_temporal_features(data, feature_list, index_name)` by
+  `TemporalChangeFeatures(feature_list, window_level=index_name).extract(data).features_.dropna()`. Without `dropna()`,
+  results that cannot be computed are kept as NaN.
 - `relative_to_baseline` and the metric functions in `empkins_macro.utils._metrics` no longer require an index level
   called `subject`. `subject` is still used if there is no level `participant` and `participant_level` is not set, but
   it emits a `DeprecationWarning`. Migration: rename the level to `participant` or pass `participant_level="subject"`.
@@ -309,6 +330,20 @@ and the `*_norm` variants (see below).
   with one exception: a signal whose samples sum to exactly 0 used to give NaN and now gives its value (e.g.
   `[1, -1] * 32` -> centroid `32.0`; a sine with an integer number of periods sums to ~1e-15, not exactly 0, and was
   already computed).
+
+### ⚠️ Result correction: infinite values and window order (temporal change features)
+
+- `linefit_1d(_half)` and `polyfit_2d(_half)`: one infinite value (e.g. `cov` of a signal with mean 0) made the
+  coefficients of **all** series in the input NaN, and `extract_temporal_features` dropped them without a message. Now
+  only the series with the infinite value is NaN. Finite input is not affected. Example with the series `mean = 0..5`
+  and a second series with one infinite value: before no `linefit` results at all, after `linefit_a0 = 0` and
+  `linefit_a1 = 1` for `mean`.
+- `extract_temporal_features` now always sorts the windows. Before, they stayed in the order of the keys if the windows
+  had been combined with `pd.concat({3: ..., 0: ...}, names=["window_count"])` in unsorted order. Example, value = window
+  number for the order `5, 0, 1, 2, 3, 4`: `linefit_a1` 0.143 before, 1 after. Data that were read from a file are not
+  affected, because their index was already sorted correctly.
+
+Temporal-change features must be recomputed if one of these conditions applies.
 
 ### ⚠️ Result correction: polynomial coefficient labels and `diff_head_tail` (temporal change features)
 

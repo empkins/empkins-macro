@@ -11,11 +11,13 @@ from empkins_macro.feature_extraction.feature_extraction import (
     extract_tug_features,
     relative_to_baseline,
 )
+from empkins_macro.feature_extraction.temporal_change import TemporalChangeFeatures
 
 __all__ = [
     "BaseAlgorithm",
     "GenericFeatures",
     "MotionFeatureSet",
+    "TemporalChangeFeatures",
     "clean_features",
     "condition_difference",
     "extract_spatio_temporal_features",
