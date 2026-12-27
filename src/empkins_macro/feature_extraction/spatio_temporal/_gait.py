@@ -5,7 +5,7 @@ import pandas as pd
 
 try:
     from gaitmap.parameters import SpatialParameterCalculation, TemporalParameterCalculation
-    from gaitmap.utils.rotations import find_angle_between_orientations, find_unsigned_3d_angle
+    from gaitmap.utils.rotations import find_angle_between_orientations
 except ImportError as e:
     raise ImportError("gaitmap is not installed. Please install gaitmap manually!") from e
 
@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
 from tpcp import make_action_safe
 from typing_extensions import Self
 from empkins_macro.feature_extraction._base_algorithm import _AlgorithmWithResults
-from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw
+from empkins_macro.feature_extraction._orientation import QuaternionOrder, as_xyzw, x_axis_elevation_deg
 from empkins_macro.feature_extraction._time_index import warn_if_index_gaps, warn_if_rate_mismatch
 
 
@@ -41,8 +41,7 @@ class StrideDetection(_AlgorithmWithResults):
         Minimum prominence (meters) of the foot-distance peaks.
     quaternion_order : {"xyzw", "wxyz"}
         Order of orientation columns that are not named ``x``, ``y``, ``z``, ``w`` (e.g. ``q0`` ... ``q3`` of the
-        MVNX reader). Which order is correct for these columns is not verified yet, see
-        `issue #5 <https://github.com/empkins/empkins-macro/issues/5>`_.
+        MVNX reader). MVNX files store the scalar first (``"wxyz"``).
 
     Attributes
     ----------
@@ -111,7 +110,7 @@ class StrideDetection(_AlgorithmWithResults):
         max_stride_time_sec: float = 2.0,
         event_distance_m: float = 0.4,
         event_prominence_m: float = 0.2,
-        quaternion_order: QuaternionOrder = "xyzw",
+        quaternion_order: QuaternionOrder = "wxyz",
     ) -> None:
         self.turning_threshold_deg = turning_threshold_deg
         self.max_stride_time_sec = max_stride_time_sec
@@ -387,7 +386,7 @@ def _convert_position_and_orientation(
     data: pd.DataFrame,
     min_vel_event_list: pd.DataFrame,
     sequence_list: pd.DataFrame,
-    quaternion_order: QuaternionOrder = "xyzw",
+    quaternion_order: QuaternionOrder = "wxyz",
 ) -> pd.DataFrame:
     """Convert data to match gaitmap definition.
 
@@ -541,24 +540,19 @@ def _get_stride_events_new(
     side: str,
     distance_threshold: float = 0.4,
     prominence: float = 0.2,
-    quaternion_order: QuaternionOrder = "xyzw",
+    quaternion_order: QuaternionOrder = "wxyz",
 ) -> pd.DataFrame:
-    # maximum distance between feet is possible stride event tc for foot with angle < 0 and ic for foot with angle > 0
+    # maximum distance between feet is a possible stride event: ic of the foot with the toe up (front foot, angle > 0),
+    # tc of the foot with the toe down (rear foot, angle < 0)
     dist = (data["LeftFoot"]["pos"] - data["RightFoot"]["pos"]).apply(np.linalg.norm, axis=1)
 
     data_one_foot = data["LeftFoot"] if side == "left" else data["RightFoot"]
 
-    forward = pd.DataFrame(
-        Rotation.from_quat(as_xyzw(data_one_foot["ori"], quaternion_order)).apply([1, 0, 0]),
-        columns=list("xyz"),
-        index=data_one_foot["ori"].index,
-    )
-    floor_angle = np.rad2deg(find_unsigned_3d_angle(forward.to_numpy(), np.array([0, 0, 1]))) - 90
-    floor_angle = pd.Series(floor_angle, index=forward.index)
+    foot_angle = x_axis_elevation_deg(data_one_foot["ori"], quaternion_order)
 
     peaks, _ = find_peaks(dist, height=distance_threshold, prominence=prominence)
 
-    angle_at_event = floor_angle.iloc[peaks]
+    angle_at_event = foot_angle.iloc[peaks]
 
     tc = pd.Series(angle_at_event[angle_at_event < 0].index)
     ic = pd.Series(angle_at_event[angle_at_event >= 0].index)

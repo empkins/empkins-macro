@@ -20,10 +20,11 @@ must be recomputed as well.
 | PSD features of COP data | PSD with NaN or only zeros | placeholder values of 0 |
 | `fft_aggregated`, `fft_aggregated_nan_safe` | several axes: crashed before, so there are no old values. One axis: only signals with infinite values or a sum of exactly 0 | aggregate per axis |
 | `fft_aggregated_norm_nan_safe` | only signals with infinite values | selection of the section |
+| all gait features | all Xsens (MVNX) recordings; `ic_angle`, `tc_angle` and `turning_angle` of every stride, the means of all others through turning strides | order of the quaternion components |
 
 Not affected by corrections: all other generic features, `flexion`, `range_of_motion`, `absolute_movement`, COP
-sample-wise distances and total path length, rotary spectral analysis, and the metrics in `utils`. Gait and TUG features
-are also unchanged, but the old code did not run with pandas 2 for recordings with strides.
+sample-wise distances and total path length, rotary spectral analysis, and the metrics in `utils`. TUG features of MVNX
+data are also unchanged. The old gait code did not run with pandas 2 for recordings with strides.
 
 ### ⚠️ Breaking: motion features are configured as classes, the function API was removed
 
@@ -139,11 +140,11 @@ an explicit argument. They derive from a private `_AlgorithmWithResults` and del
 that private base).
 
 - `StrideDetection(turning_threshold_deg=5.0, max_stride_time_sec=2.0, event_distance_m=0.4,
-  event_prominence_m=0.2, quaternion_order="xyzw")` with actions `detect(data, *, sampling_rate_hz)`
+  event_prominence_m=0.2, quaternion_order="wxyz")` with actions `detect(data, *, sampling_rate_hz)`
   (strides and walking bouts only) and `extract(data, *, sampling_rate_hz)` (also the features). The public method
   `calc_spatio_temporal_features` was removed; use `extract`.
   Results: `data_`, `sampling_rate_hz_`, `stride_events_`, `walking_bouts_`, `features_`.
-- `TUG(movement_threshold=0.05, smoothing_window_samples=20, stride_threshold_m=0.4, quaternion_order="xyzw")` with
+- `TUG(movement_threshold=0.05, smoothing_window_samples=20, stride_threshold_m=0.4, quaternion_order="wxyz")` with
   the action `extract(data, *, sampling_rate_hz)`. The public method `TUG.extract_tug_features` was removed; use
   `extract`. Results: `data_`, `sampling_rate_hz_`, `start_`, `end_`, `features_`. `TUG` is exported from
   `empkins_macro.feature_extraction.tug`.
@@ -162,7 +163,8 @@ that private base).
   has a gap larger than 1.5 sample periods, because the position-based `gait_velocity` and `cadence` are biased then
   (e.g. +11 % if every 10th frame is missing); interpolate missing frames first.
 - Orientation columns named `x`, `y`, `z`, `w` are selected by name; unnamed columns (`q0` ... `q3` of the MVNX reader)
-  are read positionally as `xyzw` (as before) or as `wxyz` with `quaternion_order="wxyz"`.
+  are read positionally as `wxyz` (scalar first, the order of MVNX files; before: `xyzw`, see the next section) or as
+  `xyzw` with `quaternion_order="xyzw"`.
 - The `print` of the stride count was removed.
 
 Migration:
@@ -185,6 +187,7 @@ Result changes (verified against the old version, commit 271fbd5, on synthetic, 
   `start` and `end` of the new code are **identical to the old version (max. absolute and relative deviation 0.0)** for the
   single-bout (60 and 100 Hz), two-bout and two TUG cases (and, for the stride events, the 1.07 s case); see
   `tests/test_gait_tug_parity.py`.
+  Exceptions are the foot angles and turning strides, see the next section.
 - Only deviation of the values: the `end` of the last of several walking bouts was `NaN` in the old version under pandas 2
   (`sequ.iloc[-1]["end"] = ...` is a no-op chained assignment). Now it is the end of the last stride (two-bout case,
   left/right: `NaN` -> 19.25 s / 18.75 s). `features_` does not depend on the bouts and is unaffected.
@@ -210,10 +213,34 @@ Fixed:
 
 The gait and TUG change does not affect COP results. For their changes see the postural sway section.
 
+### ⚠️ Result correction: quaternion order of Xsens (MVNX) data in gait features (closes #5)
+
+MVNX files store quaternions with the scalar first (`w, x, y, z`; the identity pose is `1 0 0 0`), but `StrideDetection`
+and `TUG` read them as `x, y, z, w`. This inverts the angle between the segment and the floor and loses the heading. The
+default of `quaternion_order` is now `"wxyz"`. The angle is now positive if the `x` axis of the segment (e.g. the toe)
+points upwards, as in gaitmap, so that the initial contact is still assigned to the front foot.
+
+| MVNX data, default settings | Before | Now |
+| --- | --- | --- |
+| Stride events before removing turns, `stride_time`, `stride_length`, ... of a single stride | correct | unchanged |
+| `ic_angle`, `tc_angle` (synthetic example: toe 30° up at IC, 30° down at TC) | -30°, 30° | 30°, -30° |
+| `turning_angle` | wrong | correct |
+| Strides with a hip turning angle above `turning_threshold_deg` (synthetic example with a 90° turn) | kept: 36 strides | dropped: 28 strides |
+| TUG features | correct, but the angles were documented with the wrong sign | unchanged |
+
+- **All gait features of MVNX data must be recomputed.** Recordings with turns contain fewer strides now, which also
+  changes the mean values of all gait features.
+- `Head_*_angle` and `T8_*_angle` of `TUG` are negative if the person leans forward; the minimum is the strongest forward
+  inclination.
+- Orientation columns named `x`, `y`, `z`, `w` and data with an explicit `quaternion_order` were read correctly, but with
+  them the old code swapped the initial and terminal contacts and inverted the TUG angles. Recompute the gait and TUG
+  features in this case.
+- Unnamed columns with the scalar last now need `quaternion_order="xyzw"`.
+
 ### Dependencies
 
 - **`gaitmap` is now installed with the new extra `gait`** (`empkins-macro[gait]`, `gaitmap>=2.6,<3`). It is required for
-  `StrideDetection`, `TUG`, `extract_spatio_temporal_features` and `extract_tug_features`.
+  `StrideDetection` and `extract_spatio_temporal_features`.
 - BioPsyKit `>=0.15,<1` is required and installed from PyPI (before: any version, from the git `main` branch). empkins-io
   is installed from its git repository instead of a local path, so a fresh clone can be installed.
 - Packages that are used directly are now declared: `numpy>=1.26` (NumPy 2 is supported), `pandas>=2.1,<3`,
