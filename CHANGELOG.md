@@ -26,6 +26,18 @@
     `start` and exclusive `end` in seconds and the index levels `body_part` and `period`. `EuclideanDistance` also
     provides the distance per sample (`distance_`, one column per pair).
   - `StaticPeriods` has the parameter `overlap_fraction` (`0.5` = 50 %) instead of `overlap_percent`.
+- `GenericFeatures`: tpcp algorithm for the generic features, e.g. `GenericFeatures(["mean_norm", "std_norm"],
+  data_format="mvnx_segment", channels=["vel", "acc"], body_parts=["Head", "Trunk", ["LeftHand", "RightHand"]])`. Every
+  feature is computed for every channel and every element of `body_parts`; the features of a group are averaged over its
+  body parts. It has the same `extract` action as the expert features and can be used in `MotionFeatureSet`. Values are
+  identical to the existing generic functions (pinned by the existing reference), nothing has to be recomputed.
+  Differences to `extract_generic_features`:
+  - A body part that lacks one of the channels raises a `ValueError`. Before, a single body part raised a `KeyError`,
+    and a group was silently averaged over the remaining body parts.
+  - Features that write the same rows (e.g. `fft_aggregated` and `fft_aggregated_nan_safe`) raise a `ValueError` instead
+    of returning duplicate rows.
+  - A feature that cannot be computed at all (e.g. only missing values) is reported on `stderr` and skipped if other
+    features give results. A `ValueError` is raised only if nothing can be computed.
 - `BaseMotionFeature`: base class for own motion features.
 - `MotionFeatureSet`: combines named motion features, e.g. `MotionFeatureSet([("static_head", StaticPeriods(...)),
   ("generic", MotionFeatureExtractor(...))])`. Parameters are accessible individually for parameter searches
