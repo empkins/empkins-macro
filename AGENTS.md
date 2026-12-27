@@ -1,7 +1,8 @@
 # Repository instructions
 
 empkins-macro extracts motion and postural features from EmpkinS data. Source code lives in `src/empkins_macro`
-(import `empkins_macro`) and tests in `tests`. This repository has no examples or notebooks directory.
+(import `empkins_macro`) and tests in `tests`. Example notebooks with synthetic data live in `examples`; commit them
+without outputs. `tests/test_example_notebooks.py` runs their code.
 The dependency chain is BioPsyKit -> empkins-io -> empkins-macro -> d03/d07 analysis repositories. Changes to the
 API or scientific results here propagate into those analyses.
 
